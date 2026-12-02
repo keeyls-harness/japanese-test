@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Japanese Test</title>
+<style>
+  body { font: 16px/1.6 system-ui, sans-serif; margin: 0; background: #f6f7f9; color: #222; }
+  main { max-width: 760px; margin: 0 auto; padding: 16px; }
+  section { background: #fff; border-radius: 10px; padding: 16px 20px; margin-bottom: 16px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+  h1 { font-size: 22px; margin: 8px 0 4px; }
+  h2 { font-size: 18px; margin: 0 0 8px; }
+  .muted { color: #666; font-size: 14px; }
+  button { font: inherit; padding: 8px 16px; border-radius: 6px; border: 1px solid #1a73e8; background: #1a73e8; color: #fff; cursor: pointer; min-width: 150px; }
+  button:disabled { background: #ccc; border-color: #ccc; cursor: default; }
+  button.secondary { background: #fff; color: #1a73e8; }
+  table { width: 100%; border-collapse: collapse; }
+  td { padding: 8px 4px; border-bottom: 1px solid #eee; }
+  td.id { width: 80px; font-weight: bold; }
+  td.act { width: 170px; text-align: right; }
+  #card { border: 2px solid #356854; border-radius: 10px; padding: 24px; min-height: 180px; font-size: 26px; line-height: 1.8; }
+  #card .title { font-size: 18px; color: #356854; font-weight: bold; margin-bottom: 8px; }
+  #status { font-size: 18px; margin: 12px 0; min-height: 28px; }
+  #meter { height: 10px; background: #eee; border-radius: 5px; overflow: hidden; margin-top: 8px; }
+  #meter div { height: 100%; width: 0; background: #34a853; }
+  .error { color: #c5221f; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Japanese Test</h1>
+  <div class="muted" id="who"></div>
+  <div id="closed" class="hidden"><section><p id="closedText"></p></section></div>
+
+  <div id="open" class="hidden">
+    <section>
+      <h2>Before you start</h2>
+      <ul>
+        <li>Translation tools, AI tools and dictionaries are not allowed. Keep your camera on in Google Meet.</li>
+        <li>Use headphones. Do not reload or close this page during the test.</li>
+      </ul>
+      <button class="secondary" id="micBtn">Check microphone</button>
+      <span id="micText" class="muted"></span>
+      <div id="meter" class="hidden"><div></div></div>
+    </section>
+
+    <section>
+      <h2>Part 1: Written &amp; Listening (25 minutes)</h2>
+      <p>1. Open the test form. Your Staff ID is already filled in.</p>
+      <button id="formBtn">Open the test form</button>
+      <p>2. When the form asks a listening question, play the audio with the same number here.
+        <b>Each audio can be played <span class="maxPlays"></span> times only.</b> After playing, answer in the form.</p>
+      <table id="listening"></table>
+      <div id="listenStatus" class="muted"></div>
+    </section>
+
+    <section>
+      <h2>Part 2: Speaking (about 10 minutes)</h2>
+      <p>Start only when the proctor tells you. Mute your microphone in Google Meet first.
+        This page plays Japanese prompts (each prompt is played once), shows information and records your answers.
+        When you finish an answer, press <b>Next</b>.</p>
+      <button id="startBtn">Start Part 2</button>
+      <div id="speaking" class="hidden">
+        <div id="status"></div>
+        <div id="card"></div>
+        <p><button id="nextBtn" class="hidden">Next</button> <button id="retryBtn" class="hidden secondary">Try saving again</button></p>
+      </div>
+    </section>
+  </div>
+</main>
+
+<script>
+// 受験ページの本体（再生回数の管理・音声の受け渡し・録音の保存）は Apps Script 側にある。
+// このページは録音にマイクを使うため、Apps Script の外（GitHub Pages）に置いている。
+const API = 'https://script.google.com/macros/s/AKfycbwWje2m5_gYmZrpY_-YNoFblZrLdbxxA1D2OkuJ1JIU9bvfBeOGzR-hcMP3pDZjv1gLgw/exec';
+const TOKEN = new URLSearchParams(location.search).get('t') || '';
+let state = null;
+let ctx = null;
+let busy = false;
+
+const $ = id => document.getElementById(id);
+// text/plain で送ると、ブラウザの事前確認（CORS のプリフライト）なしで Apps Script に届く
+async function call(action, params) {
+  const res = await fetch(API, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify(Object.assign({ action: action, token: TOKEN }, params || {})),
+  });
+  const json = await res.json();
+  if (!json.ok) throw new Error(json.error);
+  return json.data;
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+function audioCtx() {
+  if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
+  if (ctx.state === 'suspended') ctx.resume();
+  return ctx;
+}
+
+async function decode(dataUrl) {
+  const bin = atob(dataUrl.split(',')[1]);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return await audioCtx().decodeAudioData(bytes.buffer);
+}
+
+/** 音声を最後まで再生する。extra には録音先をつなぐ */
+function playBuffer(buffer, extra) {
+  return new Promise(resolve => {
+    const src = audioCtx().createBufferSource();
+    src.buffer = buffer;
+    src.connect(audioCtx().destination);
+    if (extra) src.connect(extra);
+    src.onended = resolve;
+    src.start();
+  });
+}
+
+function render() {
+  $('who').textContent = state.name + ' | Test ID ' + state.testId + ' | ' + state.when;
+  if (state.window !== 'open') {
+    $('closed').classList.remove('hidden');
+    $('closedText').textContent = state.window === 'before'
+      ? 'Your test page opens 15 minutes before the start time. Please reload this page then.'
+      : 'The test time has ended. Thank you.';
+    return;
+  }
+  $('open').classList.remove('hidden');
+  document.querySelectorAll('.maxPlays').forEach(e => e.textContent = state.maxPlays);
+  renderListening();
+  if (state.doneTasks.length === 3) {
+    $('startBtn').disabled = true;
+    $('startBtn').textContent = 'Part 2 finished';
+  }
+}
+
+function renderListening() {
+  $('listening').innerHTML = '';
+  state.listening.forEach(a => {
+    const left = state.maxPlays - a.used;
+    const tr = document.createElement('tr');
+    tr.innerHTML = '<td class="id">' + a.id + '</td><td class="muted">' +
+      (left > 0 ? left + ' play(s) left' : 'No plays left') + '</td><td class="act"></td>';
+    const b = document.createElement('button');
+    b.textContent = 'Play';
+    b.disabled = left <= 0 || busy;
+    b.onclick = () => playListening(a);
+    tr.querySelector('.act').appendChild(b);
+    $('listening').appendChild(tr);
+  });
+}
+
+async function playListening(a) {
+  audioCtx(); // クリックの直後に音声を使えるようにしておく
+  busy = true;
+  renderListening();
+  $('listenStatus').textContent = 'Loading ' + a.id + '...';
+  try {
+    const res = await call('listening', { audioId: a.id });
+    a.used = state.maxPlays - res.remaining;
+    $('listenStatus').textContent = 'Playing ' + a.id + '...';
+    await playBuffer(await decode(res.audio));
+    $('listenStatus').textContent = a.id + ' finished. Answer in the form.';
+  } catch (e) {
+    $('listenStatus').innerHTML = '<span class="error">' + e.message + '</span>';
+  }
+  busy = false;
+  renderListening();
+}
+
+$('formBtn').onclick = () => window.open(state.formUrl, '_blank');
+
+$('micBtn').onclick = async () => {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const c = audioCtx();
+    const analyser = c.createAnalyser();
+    c.createMediaStreamSource(stream).connect(analyser);
+    const buf = new Uint8Array(analyser.fftSize);
+    $('meter').classList.remove('hidden');
+    $('micText').textContent = 'Say something in Japanese. The green bar should move.';
+    const end = Date.now() + 8000;
+    (function loop() {
+      analyser.getByteTimeDomainData(buf);
+      let peak = 0;
+      buf.forEach(v => peak = Math.max(peak, Math.abs(v - 128)));
+      $('meter').firstElementChild.style.width = Math.min(100, peak * 2) + '%';
+      if (Date.now() < end) requestAnimationFrame(loop);
+      else { stream.getTracks().forEach(t => t.stop()); $('micText').textContent = 'Microphone check finished.'; }
+    })();
+  } catch (e) {
+    $('micText').innerHTML = '<span class="error">Microphone is not available: ' + e.message +
+      '. Allow microphone access for this page and tell the proctor.</span>';
+  }
+};
+
+// ───────────── Part 2 ─────────────
+
+function showCard(card) {
+  if (card === 'cover') {
+    $('card').innerHTML = '<div class="title">日本語実技試験</div>Japanese Speaking Test';
+    return;
+  }
+  $('card').innerHTML = '<div class="title">資料' + card + '</div>' +
+    state.cards[card].map(s => '<div>・' + s + '</div>').join('');
+}
+
+function countdown(sec, label, canSkip) {
+  return new Promise(resolve => {
+    let left = sec;
+    let done = false;
+    const finish = () => { if (done) return; done = true; clearInterval(timer); $('nextBtn').classList.add('hidden'); resolve(); };
+    const tick = () => { $('status').textContent = label + ' – ' + left + ' s'; if (left-- <= 0) finish(); };
+    const timer = setInterval(tick, 1000);
+    tick();
+    if (canSkip) {
+      $('nextBtn').classList.remove('hidden');
+      $('nextBtn').disabled = true;
+      setTimeout(() => $('nextBtn').disabled = false, 3000);
+      $('nextBtn').onclick = finish;
+    }
+  });
+}
+
+function pickMime() {
+  const list = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'];
+  return list.find(m => window.MediaRecorder && MediaRecorder.isTypeSupported(m)) || '';
+}
+
+function blobToBase64(blob) {
+  return new Promise(resolve => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).split(',')[1]);
+    r.readAsDataURL(blob);
+  });
+}
+
+async function save(task, blob, mime) {
+  const b64 = await blobToBase64(blob);
+  for (let i = 0; i < 3; i++) {
+    try {
+      state.doneTasks = await call('save', { task: task, base64: b64, mimeType: mime });
+      return;
+    } catch (e) {
+      await sleep(3000);
+    }
+  }
+  // 3回失敗したら受験者のボタンで保存し直す
+  $('status').innerHTML = '<span class="error">Could not save your answer for task ' + task +
+    '. Tell the proctor, then press "Try saving again".</span>';
+  await new Promise(resolve => {
+    $('retryBtn').classList.remove('hidden');
+    $('retryBtn').onclick = async () => {
+      $('retryBtn').disabled = true;
+      try {
+        state.doneTasks = await call('save', { task: task, base64: b64, mimeType: mime });
+        $('retryBtn').classList.add('hidden');
+        resolve();
+      } catch (e) {
+        $('status').innerHTML = '<span class="error">Still not saved: ' + e.message + '</span>';
+      }
+      $('retryBtn').disabled = false;
+    };
+  });
+}
+
+$('startBtn').onclick = async () => {
+  if (!confirm('Start Part 2 now? Each prompt is played only once.')) return;
+  const c = audioCtx();
+  let mic;
+  try {
+    mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+  } catch (e) {
+    alert('Microphone is not available. Allow microphone access and tell the proctor.');
+    return;
+  }
+  $('startBtn').disabled = true;
+  $('speaking').classList.remove('hidden');
+  const micSource = c.createMediaStreamSource(mic);
+  const mime = pickMime();
+
+  // 途中で開き直したときは、録音を保存し終えていない課題から始める
+  const resume = state.doneTasks.length > 0;
+  let recorder = null, chunks = [], dest = null, currentTask = null;
+
+  for (let i = 0; i < state.steps.length; i++) {
+    const step = state.steps[i];
+    if (state.doneTasks.indexOf(step.task) !== -1) continue;
+    if (step.task === 'intro' && resume) continue;
+
+    if (step.task !== currentTask) {
+      if (recorder) await stopAndSave(currentTask);
+      currentTask = step.task;
+      if (['A', 'B', 'C'].indexOf(step.task) !== -1) {
+        dest = c.createMediaStreamDestination();
+        micSource.connect(dest);
+        chunks = [];
+        recorder = new MediaRecorder(dest.stream, mime ? { mimeType: mime } : undefined);
+        recorder.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+        recorder.start(1000);
+      }
+    }
+
+    showCard(step.card);
+    $('status').textContent = 'Listen...';
+    try {
+      const url = await call('prompt', { step: i });
+      await playBuffer(await decode(url), recorder ? dest : null);
+    } catch (e) {
+      $('status').innerHTML = '<span class="error">' + e.message + '</span>';
+      await sleep(3000);
+    }
+    if (step.wait) await countdown(step.wait, 'Preparation time', false);
+    if (step.answer) await countdown(step.answer, 'Answer in Japanese now. Press Next when you finish', true);
+  }
+  if (recorder) await stopAndSave(currentTask);
+  mic.getTracks().forEach(t => t.stop());
+  $('status').textContent = 'Part 2 is finished. Thank you!';
+  $('startBtn').textContent = 'Part 2 finished';
+
+  async function stopAndSave(task) {
+    const stopped = new Promise(r => recorder.onstop = r);
+    recorder.stop();
+    await stopped;
+    micSource.disconnect(dest);
+    $('status').textContent = 'Saving...';
+    await save(task, new Blob(chunks, { type: recorder.mimeType || mime || 'audio/webm' }), recorder.mimeType || mime);
+    recorder = null;
+  }
+};
+
+(async () => {
+  try {
+    state = await call('state');
+    render();
+  } catch (e) {
+    $('closed').classList.remove('hidden');
+    $('closedText').textContent = e.message;
+  }
+})();
+</script>
+</body>
+</html>
