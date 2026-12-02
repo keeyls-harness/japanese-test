@@ -25,6 +25,13 @@
   #meter { height: 10px; background: #eee; border-radius: 5px; overflow: hidden; margin-top: 8px; }
   #meter div { height: 100%; width: 0; background: #34a853; }
   .error { color: #c5221f; }
+  h3.sec { font-size: 16px; color: #356854; margin: 20px 0 4px; border-bottom: 1px solid #ddd; padding-bottom: 4px; }
+  .passage { background: #f1f3f4; border-radius: 6px; padding: 12px 16px; margin: 8px 0; font-size: 18px; line-height: 1.8; }
+  .q { padding: 12px 0; border-bottom: 1px solid #eee; }
+  .qhead { margin-bottom: 6px; }
+  .play { margin: 6px 0; }
+  .choice { display: block; padding: 4px 0; cursor: pointer; }
+  input.answer { font: inherit; width: 100%; box-sizing: border-box; padding: 6px 8px; }
   .hidden { display: none; }
 </style>
 </head>
@@ -48,12 +55,12 @@
 
     <section>
       <h2>Part 1: Written &amp; Listening (25 minutes)</h2>
-      <p>1. Open the test form. Your Staff ID is already filled in.</p>
-      <button id="formBtn">Open the test form</button>
-      <p>2. When the form asks a listening question, play the audio with the same number here.
-        <b>Each audio can be played <span class="maxPlays"></span> times only.</b> After playing, answer in the form.</p>
-      <table id="listening"></table>
+      <p>Answer all questions, then press <b>Submit</b> at the bottom. You can submit only once.
+        <b>Each listening audio can be played <span class="maxPlays"></span> times only.</b>
+        Write short answers in Japanese.</p>
+      <div id="questions"></div>
       <div id="listenStatus" class="muted"></div>
+      <p><button id="submitBtn">Submit Part 1</button> <span id="submitText" class="muted"></span></p>
     </section>
 
     <section>
@@ -130,48 +137,98 @@ function render() {
   }
   $('open').classList.remove('hidden');
   document.querySelectorAll('.maxPlays').forEach(e => e.textContent = state.maxPlays);
-  renderListening();
+  renderQuestions();
+  if (state.submitted) markSubmitted();
   if (state.doneTasks.length === 3) {
     $('startBtn').disabled = true;
     $('startBtn').textContent = 'Part 2 finished';
   }
 }
 
-function renderListening() {
-  $('listening').innerHTML = '';
-  state.listening.forEach(a => {
-    const left = state.maxPlays - a.used;
-    const tr = document.createElement('tr');
-    tr.innerHTML = '<td class="id">' + a.id + '</td><td class="muted">' +
-      (left > 0 ? left + ' play(s) left' : 'No plays left') + '</td><td class="act"></td>';
-    const b = document.createElement('button');
-    b.textContent = 'Play';
-    b.disabled = left <= 0 || busy;
-    b.onclick = () => playListening(a);
-    tr.querySelector('.act').appendChild(b);
-    $('listening').appendChild(tr);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+/** 問題を1回だけ組み立てる。再生ボタンの残り回数は updatePlayButtons で更新する */
+function renderQuestions() {
+  let section = '', passage = '';
+  $('questions').innerHTML = state.questions.map(q => {
+    let html = '';
+    if (q.section !== section) { section = q.section; html += '<h3 class="sec">' + esc(section) + '</h3>'; }
+    if (q.passage && q.passage !== passage) { passage = q.passage; html += '<div class="passage">' + esc(passage) + '</div>'; }
+    html += '<div class="q"><div class="qhead"><b>' + q.id + '</b>　' + esc(q.text) + '</div>';
+    if (q.audio) html += '<div class="play"><button data-play="' + q.id + '">Play</button> <span class="muted" data-left="' + q.id + '"></span></div>';
+    if (q.kind === 'choice') {
+      html += q.choices.map((c, i) => '<label class="choice"><input type="radio" name="' + q.id + '" value="' + i + '"> ' + esc(c) + '</label>').join('');
+    } else {
+      html += '<input type="text" class="answer" name="' + q.id + '" autocomplete="off">';
+    }
+    return html + '</div>';
+  }).join('');
+  document.querySelectorAll('[data-play]').forEach(b => b.onclick = () => playListening(b.dataset.play));
+  updatePlayButtons();
+}
+
+function updatePlayButtons() {
+  state.questions.filter(q => q.audio).forEach(q => {
+    const left = state.maxPlays - q.used;
+    document.querySelector('[data-left="' + q.id + '"]').textContent = left > 0 ? left + ' play(s) left' : 'No plays left';
+    document.querySelector('[data-play="' + q.id + '"]').disabled = left <= 0 || busy;
   });
 }
 
-async function playListening(a) {
+async function playListening(id) {
   audioCtx(); // クリックの直後に音声を使えるようにしておく
+  const q = state.questions.find(x => x.id === id);
   busy = true;
-  renderListening();
-  $('listenStatus').textContent = 'Loading ' + a.id + '...';
+  updatePlayButtons();
+  $('listenStatus').textContent = 'Loading ' + id + '...';
   try {
-    const res = await call('listening', { audioId: a.id });
-    a.used = state.maxPlays - res.remaining;
-    $('listenStatus').textContent = 'Playing ' + a.id + '...';
+    const res = await call('listening', { audioId: id });
+    q.used = state.maxPlays - res.remaining;
+    updatePlayButtons();
+    $('listenStatus').textContent = 'Playing ' + id + '...';
     await playBuffer(await decode(res.audio));
-    $('listenStatus').textContent = a.id + ' finished. Answer in the form.';
+    $('listenStatus').textContent = id + ' finished. Choose your answer.';
   } catch (e) {
-    $('listenStatus').innerHTML = '<span class="error">' + e.message + '</span>';
+    $('listenStatus').innerHTML = '<span class="error">' + esc(e.message) + '</span>';
   }
   busy = false;
-  renderListening();
+  updatePlayButtons();
 }
 
-$('formBtn').onclick = () => window.open(state.formUrl, '_blank');
+function collectAnswers() {
+  const answers = {};
+  state.questions.forEach(q => {
+    if (q.kind === 'choice') {
+      const checked = document.querySelector('input[name="' + q.id + '"]:checked');
+      answers[q.id] = checked ? checked.value : '';
+    } else {
+      answers[q.id] = document.querySelector('input[name="' + q.id + '"]').value;
+    }
+  });
+  return answers;
+}
+
+function markSubmitted() {
+  $('submitBtn').disabled = true;
+  $('submitBtn').textContent = 'Submitted';
+  document.querySelectorAll('#questions input').forEach(i => i.disabled = true);
+  $('submitText').textContent = 'Part 1 has been submitted.';
+}
+
+$('submitBtn').onclick = async () => {
+  const answers = collectAnswers();
+  const empty = Object.keys(answers).filter(k => answers[k] === '').length;
+  if (!confirm((empty ? empty + ' question(s) are not answered. ' : '') + 'Submit Part 1 now? You cannot change your answers after this.')) return;
+  $('submitBtn').disabled = true;
+  $('submitText').textContent = 'Submitting...';
+  try {
+    await call('submit', { answers: answers });
+    markSubmitted();
+  } catch (e) {
+    $('submitBtn').disabled = false;
+    $('submitText').innerHTML = '<span class="error">' + esc(e.message) + ' Please try again.</span>';
+  }
+};
 
 $('micBtn').onclick = async () => {
   try {
@@ -313,7 +370,7 @@ $('startBtn').onclick = async () => {
       $('status').innerHTML = '<span class="error">' + e.message + '</span>';
       await sleep(3000);
     }
-    if (step.wait) await countdown(step.wait, 'Preparation time', false);
+    if (step.wait) await countdown(step.wait, 'Preparation time. Press Next when you are ready', true);
     if (step.answer) await countdown(step.answer, 'Answer in Japanese now. Press Next when you finish', true);
   }
   if (recorder) await stopAndSave(currentTask);
