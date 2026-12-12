@@ -56,6 +56,18 @@ h3{margin:0 0 10px;font-size:13px;font-weight:700;color:var(--sub)}
 .result p{margin:6px 0}
 .points{margin:4px 0 0;padding-left:1.2em}
 .nav{display:flex;flex-wrap:wrap;gap:10px;padding-top:20px;border-top:1px solid var(--rule)}
+.chs{display:grid;gap:10px;margin-bottom:22px}
+.chs + h3{margin-top:-6px}
+.ch{display:flex;align-items:center;gap:14px;width:100%;min-height:56px;padding:10px 16px;border:1.5px solid var(--rule);border-radius:12px;background:var(--bg);cursor:pointer;text-align:left;font-size:17px;font-weight:700}
+.ch:hover{border-color:var(--c);background:color-mix(in srgb,var(--c) 8%,var(--bg))}
+.ch kbd{flex:none;width:30px;height:30px;border-radius:50%;background:var(--c);color:#fff;display:grid;place-items:center;font:800 15px "Figtree",sans-serif}
+.ch em{display:block;font-style:normal;font-weight:400;font-size:14px;color:var(--sub)}
+.ch .to{margin-left:auto;color:var(--sub);font-weight:400;font-size:20px}
+.end{display:flex;align-items:center;gap:14px;padding:16px 18px;margin:0 0 22px;border-radius:12px;background:var(--panel);font-weight:700}
+.end::before{content:"";width:22px;height:22px;border-radius:4px;background:var(--c);flex:none}
+.guest{margin:12px 0 0;font-size:clamp(18px,2.2vw,21px);line-height:1.7;font-weight:500}
+.info{margin:0 0 22px;padding:12px 16px;border-radius:10px;background:color-mix(in srgb,var(--amber) 22%,var(--bg));font-size:16px}
+.info b{margin-right:8px}
 .note{margin:0 0 22px;padding:12px 16px;border:1.5px solid var(--rule);border-radius:10px;font-size:15px;color:var(--sub)}
 .error{color:var(--ng);font-weight:700}
 .hidden{display:none}
@@ -67,13 +79,15 @@ h3{margin:0 0 10px;font-size:13px;font-weight:700;color:var(--sub)}
   <h1 id="title"></h1>
   <a class="pill" id="naviLink" href="https://script.google.com/macros/s/AKfycbyNZGbJbeeIgF0BnveoANKmWP5yd2sLEs_IfpL1YAWd0LGjH9mn612Yy2rPVrdjbM37/exec"></a>
   <label class="pill"><span id="nameLabel"></span><select id="name"></select></label>
+  <div class="lang" role="group" aria-label="Mode"><button data-mode="repeat"></button><button data-mode="rp"></button></div>
   <div class="lang" role="group" aria-label="Language"><button data-lang="ja">日本語</button><button data-lang="en">English</button></div>
   <nav class="lines" id="lines" aria-label="分類"></nav>
 </header>
 <main class="wrap">
-  <p class="note" id="how"></p>
   <p class="note" id="loading"></p>
   <p class="note error hidden" id="error"></p>
+  <div id="repeatArea">
+  <p class="note" id="how"></p>
   <section class="card hidden" id="card">
     <div class="head"><h2 id="nodeTitle"></h2><span id="where"></span></div>
     <div class="talk"><span class="tk" id="label"></span><p id="ja"></p><span class="en hidden" id="en"></span></div>
@@ -83,6 +97,27 @@ h3{margin:0 0 10px;font-size:13px;font-weight:700;color:var(--sub)}
       <button class="tool main" id="rec"></button></div></div>
     <div id="result"></div>
     <div class="nav"><button class="tool" id="prev"></button><button class="tool" id="random"></button><button class="tool" id="next"></button></div>
+  </section>
+  </div>
+  <section class="hidden" id="rp">
+    <p class="note" id="rpHow"></p>
+    <div class="block" id="rpStart">
+      <h3 id="rpCount"></h3>
+      <div class="btns"><button class="tool main" id="rpGo"></button></div>
+    </div>
+    <section class="card hidden" id="rpCard">
+      <div class="head"><h2 id="rpNode"></h2><span id="rpWhere"></span></div>
+      <div class="block" id="rpGuestBox">
+        <h3 id="rpGuestLabel"></h3>
+        <div class="btns"><button class="tool" id="rpPlay"></button><button class="tool" id="rpShow"></button></div>
+        <p class="guest hidden" id="rpGuest"></p>
+      </div>
+      <p class="info hidden" id="rpInfo"></p>
+      <div class="talk" id="rpTalk"></div>
+      <div id="rpChoices"></div>
+      <div id="rpFb"></div>
+      <div id="rpEnd"></div>
+    </section>
   </section>
 </main>
 
@@ -364,7 +399,9 @@ function renderText() {
   $('rec').textContent = L('rec');
   const first = $('name').options[0];
   if (first) first.textContent = L('choose');
+  document.querySelectorAll('[data-mode]').forEach(b => b.textContent = R(b.dataset.mode === 'rp' ? 'modeRp' : 'modeRepeat'));
   if (lines.length) { renderLines(); show(); }
+  if (mode === 'rp') renderRpList();
 }
 
 document.querySelectorAll('[data-lang]').forEach(b => b.onclick = () => {
@@ -380,6 +417,7 @@ $('lines').onclick = e => {
   pos = 0;
   renderLines();
   show();
+  if (mode === 'rp') renderRpList();
 };
 $('name').onchange = () => { try { localStorage.setItem('navipractice-name', $('name').value); } catch (e) {} };
 $('play').onclick = () => playModel(false, $('play'));
@@ -388,6 +426,217 @@ $('rec').onclick = toggleRecord;
 $('prev').onclick = () => { if (pos > 0) { pos--; show(); } };
 $('next').onclick = () => { if (pos < list.length - 1) { pos++; show(); } };
 $('random').onclick = () => { if (list.length > 1) { let p; do { p = Math.floor(Math.random() * list.length); } while (p === pos); pos = p; show(); } };
+
+// ───────── ロールプレイ（毎週自動で作られるお客様役の問い合わせ） ─────────
+
+const RP_TEXT = {
+  modeRepeat: ['復唱', 'Repeat'],
+  modeRp: ['ロールプレイ', 'Role-play'],
+  rpHow: ['お客様役の声が流れます。ナビと同じ画面で、トークを声に出して言い、お客様の話に合う選択肢を選んでください。問い合わせは毎週自動で入れ替わります。',
+    'You will hear a guest. On the same screen as the navigator, say the talk lines aloud and choose the option that matches what the guest says. The calls change every week.'],
+  rpCount: ['今週の問い合わせ：{n}件', 'Calls this week: {n}'],
+  rpNone: ['この分類の問い合わせはまだありません。毎時自動で作っています。', 'No calls in this category yet. New calls are made every hour.'],
+  rpGo: ['▶ 問い合わせを始める（ランダム）', '▶ Start a call (random)'],
+  rpGuestLabel: ['お客様', 'Guest'],
+  rpPlay: ['▶ もう一度聞く', '▶ Listen again'],
+  rpShow: ['文字を表示', 'Show text'],
+  rpHide: ['文字を隠す', 'Hide text'],
+  rpInfoLabel: ['確認の結果', 'What you found'],
+  rpRight: ['正解です。', 'Correct.'],
+  rpWrongIs: ['正しい選択肢：', 'The right choice: '],
+  rpRetry: ['選び直す', 'Choose again'],
+  rpOn: ['このまま進む', 'Continue'],
+  rpNext: ['次の問い合わせ', 'Next call'],
+  rpBack: ['問い合わせの一覧に戻る', 'Back'],
+  rpDone: ['対応完了', 'Call finished'],
+  rpScore: ['正解', 'Correct'],
+  rpTime: ['かかった時間', 'Time'],
+  rpMissed: ['間違えた画面', 'Steps you missed'],
+  rpNoMiss: ['すべて正解です。', 'All correct.'],
+  rpSec: ['{m}分{s}秒', '{m} min {s} s'],
+  rpPersona: ['お客様の様子', 'Guest'],
+};
+const R = (k, vars) => Object.keys(vars || {}).reduce((s, v) => s.replace('{' + v + '}', vars[v]), RP_TEXT[k][lang === 'en' ? 1 : 0]);
+
+let mode = 'repeat';
+try { mode = localStorage.getItem('navipractice-mode') === 'rp' ? 'rp' : 'repeat'; } catch (e) {}
+let rps = null;
+let rp = null; // 進行中の問い合わせ { sc, step, wrong:[], firstTry, started }
+
+function rpVoice() {
+  const v = ('speechSynthesis' in window) ? speechSynthesis.getVoices().filter(x => /^ja/i.test(x.lang)) : [];
+  // お手本の声と分けるため、使える声が複数あれば2番目以降を使う
+  return v.find(x => /Keita|Ichiro|Male|男性/i.test(x.name)) || v[1] || v[0] || null;
+}
+
+function rpSay(text) {
+  if (!text || !('speechSynthesis' in window)) return;
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  u.voice = rpVoice();
+  u.lang = 'ja-JP';
+  u.rate = { hurry: 1.2, elderly: 0.85, foreign: 0.9, angry: 1.1 }[rp.sc.persona] || 1;
+  speechSynthesis.speak(u);
+}
+
+function rpFiltered() {
+  return (rps || []).filter(s => !cat || s.line === cat);
+}
+
+function renderMode() {
+  document.querySelectorAll('[data-mode]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.mode === mode)));
+  $('repeatArea').classList.toggle('hidden', mode !== 'repeat');
+  $('rp').classList.toggle('hidden', mode !== 'rp');
+  if (mode === 'rp') {
+    stopPlayback();
+    if (!rps) loadRoleplays();
+    renderRpList();
+  } else if ('speechSynthesis' in window) speechSynthesis.cancel();
+}
+
+async function loadRoleplays() {
+  $('rpCount').textContent = L('loading');
+  try {
+    rps = await call('roleplays');
+  } catch (e) {
+    rps = [];
+    $('rpCount').textContent = e.message;
+    return;
+  }
+  renderRpList();
+}
+
+function renderRpList() {
+  ['rpHow', 'rpGo', 'rpGuestLabel', 'rpShow'].forEach(k => $(k).textContent = R(k));
+  $('rpPlay').textContent = R('rpPlay');
+  if (!rps) return;
+  const n = rpFiltered().length;
+  $('rpCount').textContent = n ? R('rpCount', { n: n }) : R('rpNone');
+  $('rpGo').disabled = !n;
+  if (rp) rpRender();
+}
+
+function rpStart() {
+  if (!$('name').value) { alert(L('needName')); $('name').focus(); return; }
+  const pool = rpFiltered();
+  if (!pool.length) return;
+  const recent = JSON.parse(localStorage.getItem('navipractice-rp-recent') || '[]');
+  const fresh = pool.filter(s => recent.indexOf(s.id) === -1);
+  const sc = (fresh.length ? fresh : pool)[Math.floor(Math.random() * (fresh.length || pool.length))];
+  try { localStorage.setItem('navipractice-rp-recent', JSON.stringify([sc.id].concat(recent).slice(0, 15))); } catch (e) {}
+  rp = { sc: sc, step: 0, wrong: [], firstTry: true, started: Date.now(), done: false };
+  $('rpStart').classList.add('hidden');
+  $('rpCard').classList.remove('hidden');
+  rpRender(true);
+}
+
+function rpTalkHtml(view) {
+  const en = lang === 'en';
+  return view.talk.map(t => (t.label ? '<span class="tk">' + esc(en ? t.labelEn : t.label) + '</span>' : '') +
+    '<p>「' + esc(t.ja) + '」' + (en && t.en ? '<span class="en">' + esc(t.en) + '</span>' : '') + '</p>').join('');
+}
+
+function rpRender(speak) {
+  const en = lang === 'en';
+  const sc = rp.sc;
+  const view = rp.done ? sc.last : sc.views[rp.step];
+  const s = sc.steps[rp.step] || {};
+  $('rpCard').style.setProperty('--c', view.lineColor);
+  $('rpNode').textContent = en ? view.titleEn : view.title;
+  $('rpWhere').textContent = (en ? view.lineNameEn : view.lineName) + '・' + (rp.done ? sc.steps.length : rp.step + 1) + ' / ' + sc.steps.length;
+  $('rpTalk').innerHTML = rpTalkHtml(view);
+  $('rpTalk').classList.toggle('hidden', !view.talk.length);
+  $('rpFb').innerHTML = '';
+  if (rp.done) {
+    $('rpGuestBox').classList.add('hidden');
+    $('rpInfo').classList.add('hidden');
+    $('rpChoices').innerHTML = '';
+    rpRenderEnd();
+    return;
+  }
+  $('rpEnd').innerHTML = '';
+  $('rpGuestBox').classList.toggle('hidden', !s.guest);
+  $('rpGuest').textContent = s.guest ? '「' + s.guest + '」' : '';
+  $('rpGuest').classList.add('hidden');
+  $('rpShow').textContent = R('rpShow');
+  $('rpInfo').innerHTML = s.info ? '<b>' + esc(R('rpInfoLabel')) + '</b>' + esc(s.info) : '';
+  $('rpInfo').classList.toggle('hidden', !s.info);
+  let h = '', sec = null;
+  view.choices.forEach((c, i) => {
+    const s2 = (en ? c.secEn : c.sec) || (en ? "Guest's answer / situation" : 'お客様の回答・状況');
+    if (s2 !== sec) { h += (sec === null ? '' : '</div>') + '<h3>' + esc(s2) + '</h3><div class="chs">'; sec = s2; }
+    h += '<button class="ch" data-rpch="' + i + '"><kbd>' + (i + 1) + '</kbd><span>' + esc(en ? c.labelEn : c.label) +
+      (c.hint ? '<em>' + esc(en ? c.hintEn : c.hint) + '</em>' : '') + '</span><span class="to">→</span></button>';
+  });
+  $('rpChoices').innerHTML = h + (sec === null ? '' : '</div>');
+  if (speak && s.guest) rpSay(s.guest);
+}
+
+function rpChoose(i) {
+  const s = rp.sc.steps[rp.step];
+  const view = rp.sc.views[rp.step];
+  const en = lang === 'en';
+  if (i === s.choice) {
+    rp.step++;
+    rp.firstTry = true;
+    if (rp.step >= rp.sc.steps.length) rpFinish();
+    else rpRender(true);
+    return;
+  }
+  if (rp.firstTry) { rp.wrong.push(en ? view.titleEn : view.title); rp.firstTry = false; }
+  const right = view.choices[s.choice];
+  $('rpFb').innerHTML = '<div class="result"><p class="error">' + esc(R('rpWrongIs')) + '「' + esc(en ? right.labelEn : right.label) + '」</p>' +
+    (view.note ? '<p>' + esc(en ? view.noteEn : view.note) + '</p>' : '') +
+    '<div class="btns"><button class="tool" data-rpact="retry">' + esc(R('rpRetry')) + '</button><button class="tool main" data-rpact="on">' + esc(R('rpOn')) + '</button></div></div>';
+}
+
+function rpFinish() {
+  rp.done = true;
+  rp.seconds = Math.round((Date.now() - rp.started) / 1000);
+  const total = rp.sc.steps.length;
+  call('rpResult', { name: $('name').value, lineName: rp.sc.lineName, title: rp.sc.title, correct: total - rp.wrong.length, total: total,
+    wrong: rp.wrong.join('／'), seconds: rp.seconds }).catch(() => {});
+  rpRender(false);
+}
+
+function rpRenderEnd() {
+  const en = lang === 'en';
+  const view = rp.sc.last;
+  const total = rp.sc.steps.length;
+  $('rpEnd').innerHTML = (view.end ? '<div class="end">' + esc(en ? view.endEn : view.end) + '</div>' : '') +
+    '<div class="result"><div class="scores"><div><small>' + esc(R('rpScore')) + '</small><b>' + (total - rp.wrong.length) + ' / ' + total + '</b></div>' +
+    '<div><small>' + esc(R('rpTime')) + '</small><b class="sm">' + esc(R('rpSec', { m: Math.floor(rp.seconds / 60), s: rp.seconds % 60 })) + '</b></div></div>' +
+    '<p><b>' + esc(R('rpMissed')) + '：</b>' + esc(rp.wrong.length ? rp.wrong.join('、') : R('rpNoMiss')) + '</p>' +
+    '<p class="legend">' + esc(R('rpPersona')) + '：' + esc(rp.sc.surname) + '様・' + esc(en ? rp.sc.personaEn : rp.sc.personaJa) + '</p></div>' +
+    '<div class="nav"><button class="tool main" data-rpact="next">' + esc(R('rpNext')) + '</button><button class="tool" data-rpact="list">' + esc(R('rpBack')) + '</button></div>';
+}
+
+document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => {
+  mode = b.dataset.mode;
+  try { localStorage.setItem('navipractice-mode', mode); } catch (e) {}
+  renderMode();
+});
+$('rpGo').onclick = rpStart;
+$('rpPlay').onclick = () => rp && rpSay(rp.sc.steps[rp.step].guest);
+$('rpShow').onclick = () => {
+  const hidden = $('rpGuest').classList.toggle('hidden');
+  $('rpShow').textContent = R(hidden ? 'rpShow' : 'rpHide');
+};
+$('rp').onclick = e => {
+  const ch = e.target.closest('[data-rpch]');
+  if (ch) { rpChoose(Number(ch.dataset.rpch)); return; }
+  const act = e.target.closest('[data-rpact]');
+  if (!act) return;
+  const a = act.dataset.rpact;
+  if (a === 'retry') $('rpFb').innerHTML = '';
+  else if (a === 'on') { rp.step++; rp.firstTry = true; if (rp.step >= rp.sc.steps.length) rpFinish(); else rpRender(true); }
+  else if (a === 'next') rpStart();
+  else if (a === 'list') { rp = null; if ('speechSynthesis' in window) speechSynthesis.cancel(); $('rpCard').classList.add('hidden'); $('rpStart').classList.remove('hidden'); renderRpList(); }
+};
+document.addEventListener('keydown', e => {
+  if (mode !== 'rp' || !rp || rp.done || e.metaKey || e.ctrlKey || e.altKey || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
+  if (/^[1-9]$/.test(e.key) && rp.sc.views[rp.step].choices[Number(e.key) - 1]) { e.preventDefault(); rpChoose(Number(e.key) - 1); }
+});
 
 renderText();
 (async () => {
@@ -402,6 +651,7 @@ renderText();
     $('loading').classList.add('hidden');
     $('card').classList.remove('hidden');
     renderText();
+    renderMode();
   } catch (e) {
     $('loading').classList.add('hidden');
     $('error').classList.remove('hidden');
