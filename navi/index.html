@@ -22,6 +22,8 @@ button,select{font:inherit;color:inherit}
 .lang{display:flex;border:1.5px solid var(--rule);border-radius:999px;overflow:hidden}
 .lang button{min-height:40px;padding:6px 14px;border:0;background:none;cursor:pointer;font-weight:700;font-size:14px;color:var(--sub)}
 .lang button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+/* 切り替えボタンは左右を同じ幅にそろえる */
+.seg button{flex:1 1 0;min-width:6.5em;text-align:center}
 .lines{display:flex;flex-wrap:wrap;gap:8px;width:100%}
 .line{display:flex;align-items:center;gap:8px;min-height:44px;padding:6px 14px 6px 8px;border:1.5px solid var(--rule);border-radius:999px;background:none;cursor:pointer;font-weight:700;font-size:15px}
 .line i{width:26px;height:26px;border-radius:50%;background:var(--c);flex:none;display:grid;place-items:center;color:#fff;font:800 13px "Figtree",sans-serif;font-style:normal}
@@ -77,10 +79,10 @@ h3{margin:0 0 10px;font-size:13px;font-weight:700;color:var(--sub)}
 <body>
 <header class="top">
   <h1 id="title"></h1>
-  <a class="pill" id="naviLink" href="https://script.google.com/macros/s/AKfycbyNZGbJbeeIgF0BnveoANKmWP5yd2sLEs_IfpL1YAWd0LGjH9mn612Yy2rPVrdjbM37/exec"></a>
   <label class="pill"><span id="nameLabel"></span><select id="name"></select></label>
-  <div class="lang" role="group" aria-label="Mode"><button data-mode="repeat"></button><button data-mode="rp"></button></div>
-  <div class="lang" role="group" aria-label="Language"><button data-lang="ja">日本語</button><button data-lang="en">English</button></div>
+  <div class="lang seg" role="group" aria-label="Mode"><button data-mode="repeat"></button><button data-mode="rp"></button></div>
+  <a class="pill" id="naviLink" href="https://script.google.com/macros/s/AKfycbyNZGbJbeeIgF0BnveoANKmWP5yd2sLEs_IfpL1YAWd0LGjH9mn612Yy2rPVrdjbM37/exec"></a>
+  <div class="lang seg" role="group" aria-label="Language"><button data-lang="ja">日本語</button><button data-lang="en">English</button></div>
   <nav class="lines" id="lines" aria-label="分類"></nav>
 </header>
 <main class="wrap">
@@ -358,10 +360,13 @@ function showResult(r) {
   $('result').innerHTML = h + '</div>';
 }
 
+// 分類の並びはナビの上部と同じにする
+const LINE_ORDER = ['ci', 'cc', 'tb', 'fc', 'ks', 'kb', 'sl', 'ct', 'rc'];
 function categories() {
   const cats = [];
   lines.forEach(l => { if (!cats.some(c => c.line === l.line)) cats.push(l); });
-  return cats;
+  const rank = k => { const i = LINE_ORDER.indexOf(k); return i === -1 ? 99 : i; };
+  return cats.sort((a, b) => rank(a.line) - rank(b.line));
 }
 
 /** 分類のボタン。色と印はナビと同じ */
