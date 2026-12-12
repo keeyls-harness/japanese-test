@@ -22,6 +22,9 @@
   .seg button[aria-pressed=true] { background: #222; color: #fff; }
   input, select { font: inherit; padding: 7px 10px; border: 1px solid #ccc; border-radius: 6px; background: #fff; }
   .where { font-size: 14px; color: #555; }
+  .rl { flex: 0 0 5.5em; font-weight: bold; color: #555; }
+  .group { margin-top: 10px; }
+  .nav { margin-top: 16px; padding-top: 14px; border-top: 1px solid #e3e5e9; }
   .where b { color: var(--c); }
   .ja { font-size: 22px; line-height: 1.8; background: #f1f3f4; border-radius: 6px; padding: 12px 16px; margin: 10px 0; }
   .en { color: #555; margin: 0 0 10px; }
@@ -46,7 +49,7 @@
 
   <section>
     <div class="row">
-      <label><span id="nameLabel"></span> <input id="name" maxlength="40" size="14"></label>
+      <label><span id="nameLabel"></span> <select id="name"></select></label>
       <label><span id="lineLabel"></span> <select id="line"></select></label>
     </div>
     <p class="muted" id="how"></p>
@@ -59,13 +62,15 @@
     <div class="where" id="where"></div>
     <div class="ja" id="ja"></div>
     <p class="en" id="en"></p>
-    <div class="row">
+    <div class="row group"><span class="rl" id="modelLabel"></span>
       <button id="play"></button>
       <button id="playSlow" class="secondary"></button>
+    </div>
+    <div class="row group"><span class="rl" id="practiceLabel"></span>
       <button id="rec" class="rec"></button>
     </div>
     <div id="result"></div>
-    <div class="row" style="margin-top:14px">
+    <div class="row nav"><span class="rl"></span>
       <button id="prev" class="secondary"></button>
       <button id="random" class="secondary"></button>
       <button id="next" class="secondary"></button>
@@ -82,22 +87,25 @@ const API = 'https://script.google.com/macros/s/AKfycbyNZGbJbeeIgF0BnveoANKmWP5y
 const TEXT = {
   title: ['コール対応 復唱練習', 'Call Script Repeat Practice'],
   nameLabel: ['名前', 'Your name'],
+  choose: ['選んでください', 'Choose'],
   lineLabel: ['分類', 'Category'],
   all: ['すべて', 'All'],
   how: ['お手本を聞いて、同じ文を声に出して録音してください。言葉の正確さ（てにをは・言い漏れ）と、発音・イントネーションを AI が採点します。録音は採点にだけ使い、保存しません。',
     'Listen to the model, then record yourself saying the same sentence. The AI scores your accuracy (particles and missing words) and your pronunciation and intonation. Your recording is only used for scoring and is not saved.'],
   loading: ['台本を読み込んでいます…', 'Loading the scripts...'],
-  play: ['▶ お手本', '▶ Model'],
+  modelLabel: ['お手本', 'Model'],
+  practiceLabel: ['練習', 'Practice'],
+  play: ['▶ 普通の速さ', '▶ Normal speed'],
   playSlow: ['▶ ゆっくり', '▶ Slow'],
   loadingAudio: ['音声を準備中…', 'Preparing audio...'],
-  rec: ['● 録音', '● Record'],
+  rec: ['● 録音する', '● Record'],
   stop: ['■ 止めて採点', '■ Stop and score'],
   scoring: ['採点中…', 'Scoring...'],
   again: ['● もう一度録音', '● Record again'],
   prev: ['← 前の文', '← Previous'],
   next: ['次の文 →', 'Next →'],
   random: ['ランダム', 'Random'],
-  needName: ['先に名前を入れてください。', 'Please enter your name first.'],
+  needName: ['先に名前を選んでください。名前がない場合は管理者に追加を頼んでください。', 'Please choose your name first. If your name is not in the list, ask the administrator to add it.'],
   noMic: ['マイクが使えません。ブラウザでマイクを許可してください。', 'Microphone is not available. Please allow microphone access.'],
   total: ['総合', 'Total'],
   accuracy: ['言葉の正確さ', 'Accuracy'],
@@ -242,7 +250,7 @@ function encodeWav(chunks, inRate, outRate) {
 async function toggleRecord() {
   const button = $('rec');
   if (!recording) {
-    if (!$('name').value.trim()) { alert(L('needName')); $('name').focus(); return; }
+    if (!$('name').value) { alert(L('needName')); $('name').focus(); return; }
     try {
       await startRecording(40);
     } catch (e) {
@@ -258,7 +266,7 @@ async function toggleRecord() {
   button.disabled = true;
   $('result').innerHTML = '<p class="muted">' + L('scoring') + '</p>';
   try {
-    showResult(await call('score', { id: list[pos].id, wav: wav, name: $('name').value.trim() }));
+    showResult(await call('score', { id: list[pos].id, wav: wav, name: $('name').value }));
   } catch (e) {
     $('result').innerHTML = '<p class="error">' + esc(e.message) + '</p>';
   }
@@ -307,7 +315,7 @@ function show() {
 function renderText() {
   document.documentElement.lang = lang;
   document.querySelectorAll('[data-lang]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.lang === lang)));
-  ['title', 'nameLabel', 'lineLabel', 'how', 'play', 'playSlow', 'prev', 'next', 'random'].forEach(k => $(k).textContent = L(k));
+  ['title', 'nameLabel', 'lineLabel', 'how', 'modelLabel', 'practiceLabel', 'play', 'playSlow', 'prev', 'next', 'random'].forEach(k => $(k).textContent = L(k));
   $('loadingText').textContent = L('loading');
   $('rec').textContent = L('rec');
   if (lines.length) {
@@ -326,7 +334,7 @@ document.querySelectorAll('[data-lang]').forEach(b => b.onclick = () => {
   try { localStorage.setItem('navipractice-lang', lang); } catch (e) {}
   renderText();
 });
-$('name').oninput = () => { try { localStorage.setItem('navipractice-name', $('name').value); } catch (e) {} };
+$('name').onchange = () => { try { localStorage.setItem('navipractice-name', $('name').value); } catch (e) {} };
 $('line').onchange = () => { list = filtered(); pos = 0; show(); };
 $('play').onclick = () => playModel(false, $('play'));
 $('playSlow').onclick = () => playModel(true, $('playSlow'));
@@ -335,11 +343,15 @@ $('prev').onclick = () => { if (pos > 0) { pos--; show(); } };
 $('next').onclick = () => { if (pos < list.length - 1) { pos++; show(); } };
 $('random').onclick = () => { if (list.length > 1) { let p; do { p = Math.floor(Math.random() * list.length); } while (p === pos); pos = p; show(); } };
 
-try { $('name').value = localStorage.getItem('navipractice-name') || ''; } catch (e) {}
 renderText();
 (async () => {
   try {
-    lines = await call('lines');
+    const [ls, ops] = await Promise.all([call('lines'), call('operators')]);
+    lines = ls;
+    let saved = '';
+    try { saved = localStorage.getItem('navipractice-name') || ''; } catch (e) {}
+    $('name').innerHTML = '<option value="">' + esc(L('choose')) + '</option>' + ops.map(n => '<option>' + esc(n) + '</option>').join('');
+    if (ops.indexOf(saved) !== -1) $('name').value = saved;
     list = lines.slice();
     $('loading').classList.add('hidden');
     $('card').classList.remove('hidden');
