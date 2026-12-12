@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>コール対応 復唱練習</title>
+<style>
+  :root { --c: #0a5cff; --ok: #188038; --ng: #c5221f; --add: #b06000; }
+  body { font: 16px/1.6 "Noto Sans JP", system-ui, sans-serif; margin: 0; background: #f6f7f9; color: #222; }
+  main { max-width: 820px; margin: 0 auto; padding: 16px; }
+  section { background: #fff; border-radius: 10px; padding: 16px 20px; margin-bottom: 16px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+  h1 { font-size: 22px; margin: 8px 0 12px; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; }
+  .muted { color: #666; font-size: 14px; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+  button { font: inherit; padding: 8px 16px; border-radius: 6px; border: 1px solid var(--c); background: var(--c); color: #fff; cursor: pointer; min-width: 150px; }
+  button.secondary { background: #fff; color: var(--c); }
+  button.rec { background: var(--ng); border-color: var(--ng); }
+  button:disabled { background: #ccc; border-color: #ccc; color: #fff; cursor: default; }
+  .seg { display: flex; border: 1px solid #ccc; border-radius: 999px; overflow: hidden; }
+  .seg button { min-width: 0; border: 0; border-radius: 0; background: #fff; color: #555; padding: 6px 14px; }
+  .seg button[aria-pressed=true] { background: #222; color: #fff; }
+  input, select { font: inherit; padding: 7px 10px; border: 1px solid #ccc; border-radius: 6px; background: #fff; }
+  .where { font-size: 14px; color: #555; }
+  .where b { color: var(--c); }
+  .ja { font-size: 22px; line-height: 1.8; background: #f1f3f4; border-radius: 6px; padding: 12px 16px; margin: 10px 0; }
+  .en { color: #555; margin: 0 0 10px; }
+  .scores { display: flex; flex-wrap: wrap; gap: 12px 32px; margin: 4px 0 10px; }
+  .scores div { min-width: 140px; }
+  .big { font-size: 28px; font-weight: bold; color: #356854; }
+  .mid { font-size: 20px; font-weight: bold; }
+  .fb { border-left: 4px solid #356854; background: #f3f8f5; padding: 12px 16px; margin-top: 12px; border-radius: 0 6px 6px 0; }
+  .diff { font-size: 20px; line-height: 1.9; }
+  .miss { color: var(--ng); text-decoration: underline wavy; text-underline-offset: 5px; font-weight: bold; }
+  .extra { color: var(--add); background: #fff1dc; border-radius: 4px; padding: 0 2px; font-weight: bold; }
+  .points { margin: 6px 0 0; padding-left: 1.2em; }
+  .error { color: var(--ng); }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<main>
+  <h1><span id="title"></span>
+    <span class="seg" role="group" aria-label="Language"><button data-lang="ja">日本語</button><button data-lang="en">English</button></span>
+  </h1>
+
+  <section>
+    <div class="row">
+      <label><span id="nameLabel"></span> <input id="name" maxlength="40" size="14"></label>
+      <label><span id="lineLabel"></span> <select id="line"></select></label>
+    </div>
+    <p class="muted" id="how"></p>
+  </section>
+
+  <section id="loading"><p class="muted" id="loadingText"></p></section>
+  <section id="error" class="hidden"><p class="error" id="errorText"></p></section>
+
+  <section id="card" class="hidden">
+    <div class="where" id="where"></div>
+    <div class="ja" id="ja"></div>
+    <p class="en" id="en"></p>
+    <div class="row">
+      <button id="play"></button>
+      <button id="playSlow" class="secondary"></button>
+      <button id="rec" class="rec"></button>
+    </div>
+    <div id="result"></div>
+    <div class="row" style="margin-top:14px">
+      <button id="prev" class="secondary"></button>
+      <button id="random" class="secondary"></button>
+      <button id="next" class="secondary"></button>
+    </div>
+  </section>
+</main>
+
+<script>
+// コール対応ナビの台本を聞いて復唱し、AI が採点する練習ページ。
+// 台本・お手本の音声・採点は Apps Script 側（コール対応ナビの NaviApi.gs）にある。
+// 録音にマイクを使うため、Apps Script の外（GitHub Pages）に置いている。
+const API = 'https://script.google.com/macros/s/AKfycbyNZGbJbeeIgF0BnveoANKmWP5yd2sLEs_IfpL1YAWd0LGjH9mn612Yy2rPVrdjbM37/exec';
+
+const TEXT = {
+  title: ['コール対応 復唱練習', 'Call Script Repeat Practice'],
+  nameLabel: ['名前', 'Your name'],
+  lineLabel: ['分類', 'Category'],
+  all: ['すべて', 'All'],
+  how: ['お手本を聞いて、同じ文を声に出して録音してください。言葉の正確さ（てにをは・言い漏れ）と、発音・イントネーションを AI が採点します。録音は採点にだけ使い、保存しません。',
+    'Listen to the model, then record yourself saying the same sentence. The AI scores your accuracy (particles and missing words) and your pronunciation and intonation. Your recording is only used for scoring and is not saved.'],
+  loading: ['台本を読み込んでいます…', 'Loading the scripts...'],
+  play: ['▶ お手本', '▶ Model'],
+  playSlow: ['▶ ゆっくり', '▶ Slow'],
+  loadingAudio: ['音声を準備中…', 'Preparing audio...'],
+  rec: ['● 録音', '● Record'],
+  stop: ['■ 止めて採点', '■ Stop and score'],
+  scoring: ['採点中…', 'Scoring...'],
+  again: ['● もう一度録音', '● Record again'],
+  prev: ['← 前の文', '← Previous'],
+  next: ['次の文 →', 'Next →'],
+  random: ['ランダム', 'Random'],
+  needName: ['先に名前を入れてください。', 'Please enter your name first.'],
+  noMic: ['マイクが使えません。ブラウザでマイクを許可してください。', 'Microphone is not available. Please allow microphone access.'],
+  total: ['総合', 'Total'],
+  accuracy: ['言葉の正確さ', 'Accuracy'],
+  pron: ['発音・イントネーション（目安）', 'Pronunciation & intonation (guide)'],
+  legend: ['赤の波線＝言えていない・違う言葉　オレンジ＝余計に言った言葉', 'Red wavy line = missing or wrong   Orange = extra words you said'],
+  heard: ['AI が聞き取った文', 'What the AI heard'],
+  fix: ['直すとよい点', 'What to improve'],
+  good: ['良かった点', 'Good'],
+  of: ['文目', ''],
+};
+let lang = 'ja';
+try { lang = localStorage.getItem('navipractice-lang') === 'en' ? 'en' : 'ja'; } catch (e) {}
+const L = k => TEXT[k][lang === 'en' ? 1 : 0];
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+let lines = [];
+let list = [];
+let pos = 0;
+let ctx = null;
+const audioCache = {};
+
+// text/plain で送ると、ブラウザの事前確認（CORS のプリフライト）なしで Apps Script に届く
+async function call(action, params) {
+  const res = await fetch(API, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify(Object.assign({ action: action }, params || {})),
+  });
+  const json = await res.json();
+  if (!json.ok) throw new Error(json.error);
+  return json.data;
+}
+
+function audioCtx() {
+  if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
+  if (ctx.state === 'suspended') ctx.resume();
+  return ctx;
+}
+
+// ───────── お手本の再生（AI の声。無料枠の上限のときはブラウザの読み上げで代わりに流す） ─────────
+
+function speakFallback(text, slow) {
+  return new Promise(resolve => {
+    if (!('speechSynthesis' in window)) return resolve();
+    const u = new SpeechSynthesisUtterance(text);
+    const v = speechSynthesis.getVoices().filter(x => /^ja/i.test(x.lang));
+    u.voice = v.find(x => /Natural|Online/i.test(x.name)) || v.find(x => /Google/i.test(x.name)) || v[0] || null;
+    u.lang = 'ja-JP';
+    u.rate = slow ? 0.8 : 1;
+    u.onend = u.onerror = resolve;
+    speechSynthesis.cancel();
+    speechSynthesis.speak(u);
+  });
+}
+
+async function playModel(slow, button) {
+  const line = list[pos];
+  audioCtx();
+  button.disabled = true;
+  button.textContent = L('loadingAudio');
+  try {
+    const key = line.id + (slow ? '|slow' : '');
+    if (!audioCache[key]) {
+      const res = await call('audio', { id: line.id, slow: slow });
+      if (res.fallback) audioCache[key] = { fallback: res.text };
+      else {
+        const bin = atob(res.url.split(',')[1]);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        audioCache[key] = await audioCtx().decodeAudioData(bytes.buffer);
+      }
+    }
+    const a = audioCache[key];
+    button.textContent = '…';
+    if (a.fallback) await speakFallback(a.fallback, slow);
+    else await new Promise(resolve => {
+      const src = audioCtx().createBufferSource();
+      src.buffer = a;
+      src.connect(audioCtx().destination);
+      src.onended = resolve;
+      src.start();
+    });
+  } catch (e) {
+    alert(e.message);
+  }
+  button.textContent = L(slow ? 'playSlow' : 'play');
+  button.disabled = false;
+}
+
+// ───────── 録音（AI が聞けるよう 16kHz の WAV にする） ─────────
+
+let recording = null;
+
+async function startRecording(maxSec) {
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+  const c = audioCtx();
+  const source = c.createMediaStreamSource(stream);
+  const node = c.createScriptProcessor(4096, 1, 1);
+  const chunks = [];
+  node.onaudioprocess = e => chunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+  source.connect(node);
+  node.connect(c.destination);
+  recording = { stream, source, node, chunks, rate: c.sampleRate };
+  recording.timer = setTimeout(() => recording && recording.onTimeout && recording.onTimeout(), maxSec * 1000);
+}
+
+function stopRecording() {
+  const r = recording;
+  recording = null;
+  clearTimeout(r.timer);
+  r.source.disconnect();
+  r.node.disconnect();
+  r.stream.getTracks().forEach(t => t.stop());
+  return encodeWav(r.chunks, r.rate, 16000);
+}
+
+function encodeWav(chunks, inRate, outRate) {
+  const len = chunks.reduce((n, c) => n + c.length, 0);
+  const input = new Float32Array(len);
+  let off = 0;
+  chunks.forEach(c => { input.set(c, off); off += c.length; });
+  const ratio = inRate / outRate;
+  const outLen = Math.floor(len / ratio);
+  const buf = new ArrayBuffer(44 + outLen * 2);
+  const view = new DataView(buf);
+  const str = (o, s) => { for (let i = 0; i < s.length; i++) view.setUint8(o + i, s.charCodeAt(i)); };
+  str(0, 'RIFF'); view.setUint32(4, 36 + outLen * 2, true); str(8, 'WAVE'); str(12, 'fmt ');
+  view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+  view.setUint32(24, outRate, true); view.setUint32(28, outRate * 2, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+  str(36, 'data'); view.setUint32(40, outLen * 2, true);
+  for (let i = 0; i < outLen; i++) {
+    const s = Math.max(-1, Math.min(1, input[Math.floor(i * ratio)]));
+    view.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
+  }
+  let binary = '';
+  const bytes = new Uint8Array(buf);
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(binary);
+}
+
+async function toggleRecord() {
+  const button = $('rec');
+  if (!recording) {
+    if (!$('name').value.trim()) { alert(L('needName')); $('name').focus(); return; }
+    try {
+      await startRecording(40);
+    } catch (e) {
+      alert(L('noMic'));
+      return;
+    }
+    button.textContent = L('stop');
+    recording.onTimeout = toggleRecord;
+    return;
+  }
+  const wav = stopRecording();
+  button.textContent = L('scoring');
+  button.disabled = true;
+  $('result').innerHTML = '<p class="muted">' + L('scoring') + '</p>';
+  try {
+    showResult(await call('score', { id: list[pos].id, wav: wav, name: $('name').value.trim() }));
+  } catch (e) {
+    $('result').innerHTML = '<p class="error">' + esc(e.message) + '</p>';
+  }
+  button.textContent = L('again');
+  button.disabled = false;
+}
+
+// ───────── 表示 ─────────
+
+function showResult(r) {
+  const en = lang === 'en';
+  const diff = r.segments.map(s => s.t === 'ok' ? esc(s.s) : s.t === 'miss' ? '<span class="miss">' + esc(s.s) + '</span>' :
+    '<span class="extra">+' + esc(s.s) + '</span>').join('');
+  let h = '<div class="fb"><div class="scores">' +
+    '<div><div class="muted">' + L('total') + '</div><div class="big">' + r.total + '</div></div>' +
+    '<div><div class="muted">' + L('accuracy') + '</div><div class="mid">' + r.accuracy + '</div></div>' +
+    '<div><div class="muted">' + L('pron') + '</div><div class="mid">' + r.pronunciation + '</div></div></div>' +
+    '<div class="diff">' + diff + '</div><p class="muted">' + L('legend') + '</p>' +
+    '<p><b>' + L('heard') + '：</b>' + esc(r.transcript) + '</p>';
+  if (r.points.length) h += '<p style="margin-bottom:0"><b>' + L('fix') + '</b></p><ul class="points">' +
+    r.points.map(p => '<li><b>' + esc(p.word) + '</b>：' + esc(en ? p.en : p.ja) + '</li>').join('') + '</ul>';
+  const good = en ? r.good_en : r.good_ja;
+  if (good) h += '<p><b>' + L('good') + '：</b>' + esc(good) + '</p>';
+  $('result').innerHTML = h + '</div>';
+}
+
+function filtered() {
+  const v = $('line').value;
+  return v ? lines.filter(l => l.line === v) : lines.slice();
+}
+
+function show() {
+  const line = list[pos];
+  const en = lang === 'en';
+  $('where').innerHTML = '<b>' + esc(en ? line.lineNameEn : line.lineName) + '</b> ・ ' + esc(en ? line.titleEn : line.title) +
+    (line.label ? ' ・ ' + esc(en ? line.labelEn : line.label) : '') + '　<span class="muted">' + (pos + 1) + ' / ' + list.length + '</span>';
+  $('ja').textContent = line.ja;
+  $('en').textContent = en ? line.en : '';
+  $('en').classList.toggle('hidden', !en || !line.en);
+  $('result').innerHTML = '';
+  $('rec').textContent = L('rec');
+  $('prev').disabled = pos === 0;
+  $('next').disabled = pos === list.length - 1;
+}
+
+function renderText() {
+  document.documentElement.lang = lang;
+  document.querySelectorAll('[data-lang]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.lang === lang)));
+  ['title', 'nameLabel', 'lineLabel', 'how', 'play', 'playSlow', 'prev', 'next', 'random'].forEach(k => $(k).textContent = L(k));
+  $('loadingText').textContent = L('loading');
+  $('rec').textContent = L('rec');
+  if (lines.length) {
+    const cur = $('line').value;
+    const cats = [];
+    lines.forEach(l => { if (!cats.some(c => c.line === l.line)) cats.push(l); });
+    $('line').innerHTML = '<option value="">' + L('all') + '</option>' + cats.map(c =>
+      '<option value="' + esc(c.line) + '">' + esc(lang === 'en' ? c.lineNameEn : c.lineName) + '</option>').join('');
+    $('line').value = cur;
+    show();
+  }
+}
+
+document.querySelectorAll('[data-lang]').forEach(b => b.onclick = () => {
+  lang = b.dataset.lang;
+  try { localStorage.setItem('navipractice-lang', lang); } catch (e) {}
+  renderText();
+});
+$('name').oninput = () => { try { localStorage.setItem('navipractice-name', $('name').value); } catch (e) {} };
+$('line').onchange = () => { list = filtered(); pos = 0; show(); };
+$('play').onclick = () => playModel(false, $('play'));
+$('playSlow').onclick = () => playModel(true, $('playSlow'));
+$('rec').onclick = toggleRecord;
+$('prev').onclick = () => { if (pos > 0) { pos--; show(); } };
+$('next').onclick = () => { if (pos < list.length - 1) { pos++; show(); } };
+$('random').onclick = () => { if (list.length > 1) { let p; do { p = Math.floor(Math.random() * list.length); } while (p === pos); pos = p; show(); } };
+
+try { $('name').value = localStorage.getItem('navipractice-name') || ''; } catch (e) {}
+renderText();
+(async () => {
+  try {
+    lines = await call('lines');
+    list = lines.slice();
+    $('loading').classList.add('hidden');
+    $('card').classList.remove('hidden');
+    renderText();
+  } catch (e) {
+    $('loading').classList.add('hidden');
+    $('error').classList.remove('hidden');
+    $('errorText').textContent = e.message;
+  }
+})();
+</script>
+</body>
+</html>
