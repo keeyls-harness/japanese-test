@@ -39,7 +39,7 @@
     <section>
       <div class="summary">
         <div><div class="muted">Today</div><div id="progress" class="score"></div></div>
-        <div><div class="muted">Practice streak</div><div id="streak" class="score"></div></div>
+        <div><div class="muted">This week (Mon–Sun)</div><div id="week" class="score"></div></div>
         <div><div class="muted">Focus areas</div><div id="weak"></div></div>
       </div>
     </section>
@@ -253,7 +253,7 @@ function renderProgress() {
 
 function render() {
   $('who').textContent = state.name + ' | Level ' + state.level + ' | ' + state.date;
-  $('streak').textContent = state.streak + ' day' + (state.streak === 1 ? '' : 's');
+  $('week').textContent = state.week.count + ' / ' + state.week.target + ' days';
   $('weak').innerHTML = state.weak.length ? state.weak.map(esc).join('<br>') : '<span class="muted">Not enough data yet</span>';
   $('listenQs').innerHTML = state.listen.questions.map((q, i) =>
     '<p><b>Q' + (i + 1) + '.</b> ' + esc(q.q) + '</p>' +
