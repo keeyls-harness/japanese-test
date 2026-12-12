@@ -23,7 +23,8 @@ button,select{font:inherit;color:inherit}
 .lang button{min-height:40px;padding:6px 14px;border:0;background:none;cursor:pointer;font-weight:700;font-size:14px;color:var(--sub)}
 .lang button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
 /* 切り替えボタンは左右を同じ幅にそろえる */
-.seg button{flex:1 1 0;min-width:6.5em;text-align:center}
+.seg button{flex:1 1 0;min-width:6.5em;text-align:center;white-space:nowrap}
+.seg.mode button{min-width:8.5em}
 .lines{display:flex;flex-wrap:wrap;gap:8px;width:100%}
 .line{display:flex;align-items:center;gap:8px;min-height:44px;padding:6px 14px 6px 8px;border:1.5px solid var(--rule);border-radius:999px;background:none;cursor:pointer;font-weight:700;font-size:15px}
 .line i{width:26px;height:26px;border-radius:50%;background:var(--c);flex:none;display:grid;place-items:center;color:#fff;font:800 13px "Figtree",sans-serif;font-style:normal}
@@ -80,7 +81,7 @@ h3{margin:0 0 10px;font-size:13px;font-weight:700;color:var(--sub)}
 <header class="top">
   <h1 id="title"></h1>
   <label class="pill"><span id="nameLabel"></span><select id="name"></select></label>
-  <div class="lang seg" role="group" aria-label="Mode"><button data-mode="repeat"></button><button data-mode="rp"></button></div>
+  <div class="lang seg mode" role="group" aria-label="Mode"><button data-mode="repeat"></button><button data-mode="rp"></button></div>
   <a class="pill" id="naviLink" href="https://script.google.com/macros/s/AKfycbyNZGbJbeeIgF0BnveoANKmWP5yd2sLEs_IfpL1YAWd0LGjH9mn612Yy2rPVrdjbM37/exec"></a>
   <div class="lang seg" role="group" aria-label="Language"><button data-lang="ja">日本語</button><button data-lang="en">English</button></div>
   <nav class="lines" id="lines" aria-label="分類"></nav>
@@ -151,6 +152,8 @@ const TEXT = {
   next: ['次の文 →', 'Next →'],
   random: ['ランダム', 'Random'],
   needName: ['先に名前を選んでください。名前がない場合は管理者に追加を頼んでください。', 'Please choose your name first. If your name is not in the list, ask the administrator to add it.'],
+  noVoice: ['この文の AI の声はまだ準備中です。少し時間をおいてもう一度押すか、ほかの文で練習してください。',
+    'The AI voice for this sentence is still being prepared. Please try again later or practice another sentence.'],
   noMic: ['マイクが使えません。ブラウザでマイクを許可してください。', 'Microphone is not available. Please allow microphone access.'],
   total: ['総合', 'Total'],
   accuracy: ['言葉の正確さ', 'Accuracy'],
@@ -191,20 +194,11 @@ function audioCtx() {
   return ctx;
 }
 
-// ───────── お手本の再生（AI の声。無料枠の上限のときはブラウザの読み上げで代わりに流す） ─────────
+// ───────── お手本の再生（AI の声。ゆっくりは同じ声を遅く流す） ─────────
 
-function speakFallback(text, slow) {
-  return new Promise(resolve => {
-    if (!('speechSynthesis' in window)) return resolve();
-    const u = new SpeechSynthesisUtterance(text);
-    const v = speechSynthesis.getVoices().filter(x => /^ja/i.test(x.lang));
-    u.voice = v.find(x => /Natural|Online/i.test(x.name)) || v.find(x => /Google/i.test(x.name)) || v[0] || null;
-    u.lang = 'ja-JP';
-    u.rate = slow ? 0.8 : 1;
-    u.onend = u.onerror = resolve;
-    speechSynthesis.cancel();
-    speechSynthesis.speak(u);
-  });
+// 声をそろえるため、AI の声ができていない文はブラウザの声で代わりに読まず、準備中と伝える
+function notReady() {
+  alert(L('noVoice'));
 }
 
 // 再生中の音声。文を移ったときや録音を始めたときは止め、準備中だった音声も流さない
@@ -213,8 +207,7 @@ let playSeq = 0;
 
 function stopPlayback() {
   playSeq++;
-  if (playing) { try { playing.stop(); } catch (e) {} playing = null; }
-  if ('speechSynthesis' in window) speechSynthesis.cancel();
+  if (playing) { playing.pause(); playing = null; }
   $('play').textContent = L('play');
   $('playSlow').textContent = L('playSlow');
   $('play').disabled = $('playSlow').disabled = false;
@@ -222,15 +215,12 @@ function stopPlayback() {
 
 /** お手本の音声を読み込む。同じ文は一度だけ取りに行く（表示した時点で裏で読み込み始める） */
 function loadAudio(line, slow) {
-  const key = line.id + (slow ? '|slow' : '');
+  const key = line.id;
   if (!audioCache[key]) {
-    // AI の声がまだ作られていない文は、待たせずにブラウザの読み上げで流す（AI の声は裏で毎時作っている）
-    audioCache[key] = call('audio', { id: line.id, slow: slow, cachedOnly: true }).then(async res => {
+    // AI の声は裏で毎時作っている。まだの文は準備中と伝える
+    audioCache[key] = call('audio', { id: line.id, cachedOnly: true }).then(async res => {
       if (res.fallback) return { fallback: res.text };
-      const bin = atob(res.url.split(',')[1]);
-      const bytes = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      return audioCtx().decodeAudioData(bytes.buffer);
+      return { url: res.url };
     }).catch(e => { delete audioCache[key]; throw e; });
   }
   return audioCache[key];
@@ -247,14 +237,14 @@ async function playModel(slow, button) {
     const a = await loadAudio(line, slow);
     if (seq !== playSeq) return; // 待っている間に文を移った・録音を始めた
     button.textContent = '…';
-    if (a.fallback) await speakFallback(a.fallback, slow);
+    if (a.fallback) notReady();
     else await new Promise(resolve => {
-      const src = audioCtx().createBufferSource();
-      src.buffer = a;
-      src.connect(audioCtx().destination);
-      src.onended = resolve;
-      playing = src;
-      src.start();
+      // ゆっくりは同じ声を遅く流す。audio 要素なら速さを変えても声の高さは変わらない
+      const audio = new Audio(a.url);
+      audio.playbackRate = slow ? 0.85 : 1;
+      audio.onended = audio.onerror = resolve;
+      playing = audio;
+      audio.play().catch(resolve);
     });
   } catch (e) {
     if (seq === playSeq) alert(e.message);
@@ -446,6 +436,8 @@ const RP_TEXT = {
   rpGuestLabel: ['② お客様の返事', "② The guest's reply"],
   rpPlay: ['▶ お客様の返事を聞く', "▶ Hear the guest's reply"],
   rpShow: ['文字を表示', 'Show text'],
+  rpNoVoice: ['この返事の AI の声はまだ準備中のため、文字で表示します。',
+    "The AI voice for this reply is still being prepared, so it is shown as text."],
   rpHide: ['文字を隠す', 'Hide text'],
   rpInfoLabel: ['③ 確認の結果', '③ What you found'],
   rpRight: ['正解です。', 'Correct.'],
@@ -469,20 +461,53 @@ try { mode = localStorage.getItem('navipractice-mode') === 'rp' ? 'rp' : 'repeat
 let rps = null;
 let rp = null; // 進行中の問い合わせ { sc, step, wrong:[], firstTry, started }
 
-function rpVoice() {
-  const v = ('speechSynthesis' in window) ? speechSynthesis.getVoices().filter(x => /^ja/i.test(x.lang)) : [];
-  // お手本の声と分けるため、使える声が複数あれば2番目以降を使う
-  return v.find(x => /Keita|Ichiro|Male|男性/i.test(x.name)) || v[1] || v[0] || null;
+// お客様の返事は、AI の声ができていればそれを流す。まだなら自然なブラウザの声、それもなければ文字で出す
+const rpAudioCache = {};
+let rpSource = null;
+
+function rpStopVoice() {
+  if (rpSource) { try { rpSource.stop(); } catch (e) {} rpSource = null; }
 }
 
+async function rpPlayGuest() {
+  const s = rp.sc.steps[rp.step];
+  if (!s || !s.guest) return;
+  rpStopVoice();
+  const key = rp.sc.id + '|' + rp.step;
+  const step = rp.step;
+  $('rpPlay').disabled = true;
+  try {
+    if (!rpAudioCache[key]) {
+      rpAudioCache[key] = call('rpAudio', { id: rp.sc.id, step: rp.step }).then(async res => {
+        if (res.fallback) return null;
+        const bin = atob(res.url.split(',')[1]);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        return audioCtx().decodeAudioData(bytes.buffer);
+      }).catch(e => { delete rpAudioCache[key]; throw e; });
+    }
+    const buf = await rpAudioCache[key];
+    if (!rp || rp.step !== step || rp.done) return;
+    if (buf) {
+      const src = audioCtx().createBufferSource();
+      src.buffer = buf;
+      src.connect(audioCtx().destination);
+      rpSource = src;
+      src.start();
+    } else rpSay(s.guest);
+  } catch (e) {
+    rpSay(s.guest);
+  } finally {
+    $('rpPlay').disabled = false;
+  }
+}
+
+// AI の声がまだのときは、ブラウザの声で代わりに読まず、文字で見せる
 function rpSay(text) {
-  if (!text || !('speechSynthesis' in window)) return;
-  speechSynthesis.cancel();
-  const u = new SpeechSynthesisUtterance(text);
-  u.voice = rpVoice();
-  u.lang = 'ja-JP';
-  u.rate = { hurry: 1.2, elderly: 0.85, foreign: 0.9, angry: 1.1 }[rp.sc.persona] || 1;
-  speechSynthesis.speak(u);
+  if (!text) return;
+  $('rpGuest').classList.remove('hidden');
+  $('rpShow').textContent = R('rpHide');
+  alert(R('rpNoVoice'));
 }
 
 function rpFiltered() {
@@ -497,7 +522,7 @@ function renderMode() {
     stopPlayback();
     if (!rps) loadRoleplays();
     renderRpList();
-  } else if ('speechSynthesis' in window) speechSynthesis.cancel();
+  }
 }
 
 async function loadRoleplays() {
@@ -543,7 +568,7 @@ function rpTalkHtml(view) {
 }
 
 function rpRender() {
-  if ('speechSynthesis' in window) speechSynthesis.cancel();
+  rpStopVoice();
   const en = lang === 'en';
   const sc = rp.sc;
   const view = rp.done ? sc.last : sc.views[rp.step];
@@ -623,7 +648,7 @@ document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => {
   renderMode();
 });
 $('rpGo').onclick = rpStart;
-$('rpPlay').onclick = () => rp && rpSay(rp.sc.steps[rp.step].guest);
+$('rpPlay').onclick = () => { audioCtx(); if (rp) rpPlayGuest(); };
 $('rpShow').onclick = () => {
   const hidden = $('rpGuest').classList.toggle('hidden');
   $('rpShow').textContent = R(hidden ? 'rpShow' : 'rpHide');
@@ -637,7 +662,7 @@ $('rp').onclick = e => {
   if (a === 'retry') $('rpFb').innerHTML = '';
   else if (a === 'on') { rp.step++; rp.firstTry = true; if (rp.step >= rp.sc.steps.length) rpFinish(); else rpRender(true); }
   else if (a === 'next') rpStart();
-  else if (a === 'list') { rp = null; if ('speechSynthesis' in window) speechSynthesis.cancel(); $('rpCard').classList.add('hidden'); $('rpStart').classList.remove('hidden'); renderRpList(); }
+  else if (a === 'list') { rpStopVoice(); rp = null; $('rpCard').classList.add('hidden'); $('rpStart').classList.remove('hidden'); renderRpList(); }
 };
 document.addEventListener('keydown', e => {
   if (mode !== 'rp' || !rp || rp.done || e.metaKey || e.ctrlKey || e.altKey || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
