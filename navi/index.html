@@ -109,13 +109,13 @@ h3{margin:0 0 10px;font-size:13px;font-weight:700;color:var(--sub)}
     </div>
     <section class="card hidden" id="rpCard">
       <div class="head"><h2 id="rpNode"></h2><span id="rpWhere"></span></div>
+      <div class="block" id="rpTalkBox"><h3 id="rpYouLabel"></h3><div class="talk" id="rpTalk"></div></div>
       <div class="block" id="rpGuestBox">
         <h3 id="rpGuestLabel"></h3>
-        <div class="btns"><button class="tool" id="rpPlay"></button><button class="tool" id="rpShow"></button></div>
+        <div class="btns"><button class="tool main" id="rpPlay"></button><button class="tool" id="rpShow"></button></div>
         <p class="guest hidden" id="rpGuest"></p>
       </div>
       <p class="info hidden" id="rpInfo"></p>
-      <div class="talk" id="rpTalk"></div>
       <div id="rpChoices"></div>
       <div id="rpFb"></div>
       <div id="rpEnd"></div>
@@ -437,16 +437,17 @@ $('random').onclick = () => { if (list.length > 1) { let p; do { p = Math.floor(
 const RP_TEXT = {
   modeRepeat: ['復唱', 'Repeat'],
   modeRp: ['ロールプレイ', 'Role-play'],
-  rpHow: ['お客様役の声が流れます。ナビと同じ画面で、トークを声に出して言い、お客様の話に合う選択肢を選んでください。問い合わせは毎週自動で入れ替わります。',
-    'You will hear a guest. On the same screen as the navigator, say the talk lines aloud and choose the option that matches what the guest says. The calls change every week.'],
+  rpHow: ['① 画面のトークを声に出して言う → ② 「お客様の返事を聞く」を押す → ③ 返事（と確認の結果）に合う選択肢を選ぶ、の順に進みます。問い合わせは毎週自動で入れ替わります。',
+    '① Say the talk line aloud → ② press "Hear the guest\'s reply" → ③ choose the option that matches the reply (and what you found). The calls change every week.'],
   rpCount: ['今週の問い合わせ：{n}件', 'Calls this week: {n}'],
   rpNone: ['この分類の問い合わせはまだありません。毎時自動で作っています。', 'No calls in this category yet. New calls are made every hour.'],
   rpGo: ['▶ 問い合わせを始める（ランダム）', '▶ Start a call (random)'],
-  rpGuestLabel: ['お客様', 'Guest'],
-  rpPlay: ['▶ もう一度聞く', '▶ Listen again'],
+  rpYouLabel: ['① あなた（オペレーター）が言うこと', '① What you say (operator)'],
+  rpGuestLabel: ['② お客様の返事', "② The guest's reply"],
+  rpPlay: ['▶ お客様の返事を聞く', "▶ Hear the guest's reply"],
   rpShow: ['文字を表示', 'Show text'],
   rpHide: ['文字を隠す', 'Hide text'],
-  rpInfoLabel: ['確認の結果', 'What you found'],
+  rpInfoLabel: ['③ 確認の結果', '③ What you found'],
   rpRight: ['正解です。', 'Correct.'],
   rpWrongIs: ['正しい選択肢：', 'The right choice: '],
   rpRetry: ['選び直す', 'Choose again'],
@@ -512,7 +513,7 @@ async function loadRoleplays() {
 }
 
 function renderRpList() {
-  ['rpHow', 'rpGo', 'rpGuestLabel', 'rpShow'].forEach(k => $(k).textContent = R(k));
+  ['rpHow', 'rpGo', 'rpYouLabel', 'rpGuestLabel', 'rpShow'].forEach(k => $(k).textContent = R(k));
   $('rpPlay').textContent = R('rpPlay');
   if (!rps) return;
   const n = rpFiltered().length;
@@ -541,7 +542,8 @@ function rpTalkHtml(view) {
     '<p>「' + esc(t.ja) + '」' + (en && t.en ? '<span class="en">' + esc(t.en) + '</span>' : '') + '</p>').join('');
 }
 
-function rpRender(speak) {
+function rpRender() {
+  if ('speechSynthesis' in window) speechSynthesis.cancel();
   const en = lang === 'en';
   const sc = rp.sc;
   const view = rp.done ? sc.last : sc.views[rp.step];
@@ -550,7 +552,7 @@ function rpRender(speak) {
   $('rpNode').textContent = en ? view.titleEn : view.title;
   $('rpWhere').textContent = (en ? view.lineNameEn : view.lineName) + '・' + (rp.done ? sc.steps.length : rp.step + 1) + ' / ' + sc.steps.length;
   $('rpTalk').innerHTML = rpTalkHtml(view);
-  $('rpTalk').classList.toggle('hidden', !view.talk.length);
+  $('rpTalkBox').classList.toggle('hidden', !view.talk.length);
   $('rpFb').innerHTML = '';
   if (rp.done) {
     $('rpGuestBox').classList.add('hidden');
@@ -574,7 +576,6 @@ function rpRender(speak) {
       (c.hint ? '<em>' + esc(en ? c.hintEn : c.hint) + '</em>' : '') + '</span><span class="to">→</span></button>';
   });
   $('rpChoices').innerHTML = h + (sec === null ? '' : '</div>');
-  if (speak && s.guest) rpSay(s.guest);
 }
 
 function rpChoose(i) {
