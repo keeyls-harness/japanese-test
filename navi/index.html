@@ -22,6 +22,7 @@
   .seg button[aria-pressed=true] { background: #222; color: #fff; }
   input, select { font: inherit; padding: 7px 10px; border: 1px solid #ccc; border-radius: 6px; background: #fff; }
   .where { font-size: 14px; color: #555; }
+  .golink { font-size: 15px; font-weight: bold; color: var(--c); text-decoration: none; border: 1px solid #ccc; border-radius: 999px; padding: 6px 14px; background: #fff; }
   .rl { flex: 0 0 5.5em; font-weight: bold; color: #555; }
   .group { margin-top: 10px; }
   .nav { margin-top: 16px; padding-top: 14px; border-top: 1px solid #e3e5e9; }
@@ -44,7 +45,8 @@
 <body>
 <main>
   <h1><span id="title"></span>
-    <span class="seg" role="group" aria-label="Language"><button data-lang="ja">日本語</button><button data-lang="en">English</button></span>
+    <span class="row"><a class="golink" id="naviLink" href="https://script.google.com/macros/s/AKfycbyNZGbJbeeIgF0BnveoANKmWP5yd2sLEs_IfpL1YAWd0LGjH9mn612Yy2rPVrdjbM37/exec" target="_blank" rel="noopener"></a>
+    <span class="seg" role="group" aria-label="Language"><button data-lang="ja">日本語</button><button data-lang="en">English</button></span></span>
   </h1>
 
   <section>
@@ -86,6 +88,7 @@ const API = 'https://script.google.com/macros/s/AKfycbyNZGbJbeeIgF0BnveoANKmWP5y
 
 const TEXT = {
   title: ['コール対応 復唱練習', 'Call Script Repeat Practice'],
+  naviLink: ['コール対応ナビ ↗', 'Call Navigator ↗'],
   nameLabel: ['名前', 'Your name'],
   choose: ['選んでください', 'Choose'],
   lineLabel: ['分類', 'Category'],
@@ -162,24 +165,45 @@ function speakFallback(text, slow) {
   });
 }
 
+// 再生中の音声。文を移ったときや録音を始めたときは止め、準備中だった音声も流さない
+let playing = null;
+let playSeq = 0;
+
+function stopPlayback() {
+  playSeq++;
+  if (playing) { try { playing.stop(); } catch (e) {} playing = null; }
+  if ('speechSynthesis' in window) speechSynthesis.cancel();
+  $('play').textContent = L('play');
+  $('playSlow').textContent = L('playSlow');
+  $('play').disabled = $('playSlow').disabled = false;
+}
+
+/** お手本の音声を読み込む。同じ文は一度だけ取りに行く（表示した時点で裏で読み込み始める） */
+function loadAudio(line, slow) {
+  const key = line.id + (slow ? '|slow' : '');
+  if (!audioCache[key]) {
+    // AI の声がまだ作られていない文は、待たせずにブラウザの読み上げで流す（AI の声は裏で毎時作っている）
+    audioCache[key] = call('audio', { id: line.id, slow: slow, cachedOnly: true }).then(async res => {
+      if (res.fallback) return { fallback: res.text };
+      const bin = atob(res.url.split(',')[1]);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return audioCtx().decodeAudioData(bytes.buffer);
+    }).catch(e => { delete audioCache[key]; throw e; });
+  }
+  return audioCache[key];
+}
+
 async function playModel(slow, button) {
+  stopPlayback();
+  const seq = playSeq;
   const line = list[pos];
   audioCtx();
-  button.disabled = true;
+  $('play').disabled = $('playSlow').disabled = true;
   button.textContent = L('loadingAudio');
   try {
-    const key = line.id + (slow ? '|slow' : '');
-    if (!audioCache[key]) {
-      const res = await call('audio', { id: line.id, slow: slow });
-      if (res.fallback) audioCache[key] = { fallback: res.text };
-      else {
-        const bin = atob(res.url.split(',')[1]);
-        const bytes = new Uint8Array(bin.length);
-        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-        audioCache[key] = await audioCtx().decodeAudioData(bytes.buffer);
-      }
-    }
-    const a = audioCache[key];
+    const a = await loadAudio(line, slow);
+    if (seq !== playSeq) return; // 待っている間に文を移った・録音を始めた
     button.textContent = '…';
     if (a.fallback) await speakFallback(a.fallback, slow);
     else await new Promise(resolve => {
@@ -187,13 +211,13 @@ async function playModel(slow, button) {
       src.buffer = a;
       src.connect(audioCtx().destination);
       src.onended = resolve;
+      playing = src;
       src.start();
     });
   } catch (e) {
-    alert(e.message);
+    if (seq === playSeq) alert(e.message);
   }
-  button.textContent = L(slow ? 'playSlow' : 'play');
-  button.disabled = false;
+  if (seq === playSeq) { playing = null; stopPlayback(); }
 }
 
 // ───────── 録音（AI が聞けるよう 16kHz の WAV にする） ─────────
@@ -251,6 +275,7 @@ async function toggleRecord() {
   const button = $('rec');
   if (!recording) {
     if (!$('name').value) { alert(L('needName')); $('name').focus(); return; }
+    stopPlayback();
     try {
       await startRecording(40);
     } catch (e) {
@@ -299,7 +324,9 @@ function filtered() {
 }
 
 function show() {
+  stopPlayback();
   const line = list[pos];
+  loadAudio(line, false).catch(() => {}); // 押したときにすぐ流せるよう、裏で読み込んでおく
   const en = lang === 'en';
   $('where').innerHTML = '<b>' + esc(en ? line.lineNameEn : line.lineName) + '</b> ・ ' + esc(en ? line.titleEn : line.title) +
     (line.label ? ' ・ ' + esc(en ? line.labelEn : line.label) : '') + '　<span class="muted">' + (pos + 1) + ' / ' + list.length + '</span>';
@@ -315,7 +342,7 @@ function show() {
 function renderText() {
   document.documentElement.lang = lang;
   document.querySelectorAll('[data-lang]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.lang === lang)));
-  ['title', 'nameLabel', 'lineLabel', 'how', 'modelLabel', 'practiceLabel', 'play', 'playSlow', 'prev', 'next', 'random'].forEach(k => $(k).textContent = L(k));
+  ['title', 'naviLink', 'nameLabel', 'lineLabel', 'how', 'modelLabel', 'practiceLabel', 'play', 'playSlow', 'prev', 'next', 'random'].forEach(k => $(k).textContent = L(k));
   $('loadingText').textContent = L('loading');
   $('rec').textContent = L('rec');
   if (lines.length) {
