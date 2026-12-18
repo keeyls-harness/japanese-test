@@ -38,6 +38,8 @@ button,select{font:inherit;color:inherit}
 .tk{display:block;font-size:13px;font-weight:700;color:var(--sub);margin-bottom:2px}
 .talk{margin:0 0 22px;padding:18px 22px;border-radius:12px;background:color-mix(in srgb,var(--c) 10%,var(--bg))}
 .talk p{margin:0;font-size:clamp(19px,2.4vw,23px);line-height:1.75;font-weight:500}
+.pill.need{border-color:var(--ng);box-shadow:0 0 0 3px color-mix(in srgb,var(--ng) 30%,transparent)}
+.yomi{display:block;font-size:16px;line-height:1.6;color:var(--sub);margin-top:4px}
 .en{display:block;font-size:16px;font-weight:500;margin-top:8px;padding-left:10px;border-left:3px solid color-mix(in srgb,var(--c) 50%,transparent)}
 h3{margin:0 0 10px;font-size:13px;font-weight:700;color:var(--sub)}
 .block{margin:0 0 22px}
@@ -93,7 +95,7 @@ h3{margin:0 0 10px;font-size:13px;font-weight:700;color:var(--sub)}
   <p class="note" id="how"></p>
   <section class="card hidden" id="card">
     <div class="head"><h2 id="nodeTitle"></h2><span id="where"></span></div>
-    <div class="talk"><span class="tk" id="label"></span><p id="ja"></p><span class="en hidden" id="en"></span></div>
+    <div class="talk"><span class="tk" id="label"></span><p id="ja"></p><span class="yomi hidden" id="hira"></span><span class="yomi hidden" id="roma"></span><span class="en hidden" id="en"></span></div>
     <div class="block"><h3 id="modelLabel"></h3><div class="btns">
       <button class="tool" id="play"></button><button class="tool" id="playSlow"></button></div></div>
     <div class="block"><h3 id="practiceLabel"></h3><div class="btns">
@@ -306,7 +308,7 @@ function encodeWav(chunks, inRate, outRate) {
 async function toggleRecord() {
   const button = $('rec');
   if (!recording) {
-    if (!$('name').value) { alert(L('needName')); $('name').focus(); return; }
+    if (!$('name').value) { askName(); return; }
     stopPlayback();
     try {
       await startRecording(40);
@@ -378,6 +380,11 @@ function show() {
   $('label').textContent = line.label ? (en ? line.labelEn : line.label) : '';
   $('label').classList.toggle('hidden', !line.label);
   $('ja').textContent = '「' + line.ja + '」';
+  // 漢字が読めない人のために、ひらがなとローマ字の読みを添える（読みは Apps Script 側の「読み」の表から）
+  $('hira').textContent = line.hira && line.hira !== line.ja ? line.hira : '';
+  $('hira').classList.toggle('hidden', !$('hira').textContent);
+  $('roma').textContent = line.roma || '';
+  $('roma').classList.toggle('hidden', !line.roma);
   $('en').textContent = line.en;
   $('en').classList.toggle('hidden', !en || !line.en);
   $('result').innerHTML = '';
@@ -414,7 +421,18 @@ $('lines').onclick = e => {
   show();
   if (mode === 'rp') renderRpList();
 };
-$('name').onchange = () => { try { localStorage.setItem('navipractice-name', $('name').value); } catch (e) {} };
+// 名前を選ばずに録音しようとしたら、名前の欄まで戻って赤く囲む（画面を下に送っていると欄が見えないため）
+function askName() {
+  const pill = $('name').closest('.pill');
+  pill.classList.add('need');
+  pill.scrollIntoView({block: 'center'});
+  $('name').focus();
+  setTimeout(() => alert(L('needName')), 300);
+}
+
+$('name').onchange = () => {
+  $('name').closest('.pill').classList.remove('need');
+  try { localStorage.setItem('navipractice-name', $('name').value); } catch (e) {} };
 $('play').onclick = () => playModel(false, $('play'));
 $('playSlow').onclick = () => playModel(true, $('playSlow'));
 $('rec').onclick = toggleRecord;
@@ -548,7 +566,7 @@ function renderRpList() {
 }
 
 function rpStart() {
-  if (!$('name').value) { alert(L('needName')); $('name').focus(); return; }
+  if (!$('name').value) { askName(); return; }
   const pool = rpFiltered();
   if (!pool.length) return;
   const recent = JSON.parse(localStorage.getItem('navipractice-rp-recent') || '[]');

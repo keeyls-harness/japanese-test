@@ -16,6 +16,8 @@
   button:disabled { background: #ccc; border-color: #ccc; cursor: default; }
   button.secondary { background: #fff; color: #1a73e8; }
   button.rec { background: #c5221f; border-color: #c5221f; }
+  .kana { display: block; font-size: 14px; line-height: 1.5; color: #5f6368; }
+  .choice .kana { margin-left: 24px; }
   .ja { font-size: 20px; line-height: 1.8; background: #f1f3f4; border-radius: 6px; padding: 10px 14px; margin: 8px 0; }
   .choice { display: block; padding: 4px 0; cursor: pointer; }
   textarea { font: inherit; width: 100%; box-sizing: border-box; padding: 8px; }
@@ -97,6 +99,12 @@ const audioCache = {};
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+// 漢字を含む文には、ひらがなの読みを下に添える（読みは問題を作るときに Apps Script 側で作る）
+let KANA = {};
+const ja = (s, more) => {
+  const k = (more && more[s]) || KANA[s];
+  return esc(s) + (k && k !== s ? '<span class="kana">' + esc(k) + '</span>' : '');
+};
 
 // text/plain で送ると、ブラウザの事前確認（CORS のプリフライト）なしで Apps Script に届く
 async function call(action, params) {
@@ -226,14 +234,14 @@ async function toggleRecord(part, button) {
 
 function showFeedback(part, fb) {
   let html = '<div class="fb"><div class="score">' + fb.score + ' / 100</div>';
-  if (fb.transcript !== undefined) html += '<p><b>What the AI heard:</b> ' + esc(fb.transcript) + '</p>';
-  if (fb.issues && fb.issues.length) html += '<p><b>Check these words:</b> ' + fb.issues.map(esc).join('、') + '</p>';
+  if (fb.transcript !== undefined) html += '<p><b>What the AI heard:</b> ' + ja(fb.transcript, fb.kana) + '</p>';
+  if (fb.issues && fb.issues.length) html += '<p><b>Check these words:</b></p>' + fb.issues.map(w => '<div>' + ja(w, fb.kana) + '</div>').join('');
   if (fb.tips_en) html += '<p><b>Tip:</b> ' + esc(fb.tips_en) + '</p>';
   if (fb.good_en) html += '<p><b>Good:</b> ' + esc(fb.good_en) + '</p>';
   if (fb.improve_en) html += '<p><b>Improve:</b> ' + esc(fb.improve_en) + '</p>';
-  if (fb.better_ja) html += '<p><b>Your answer, improved:</b></p><div class="ja">' + esc(fb.better_ja) + '</div>';
-  if (fb.corrected_ja) html += '<p><b>Your reply, corrected:</b></p><div class="ja">' + esc(fb.corrected_ja) + '</div>';
-  if (fb.model && part !== 'shadow') html += '<p><b>Model answer:</b></p><div class="ja">' + esc(fb.model) + '</div>';
+  if (fb.better_ja) html += '<p><b>Your answer, improved:</b></p><div class="ja">' + ja(fb.better_ja, fb.kana) + '</div>';
+  if (fb.corrected_ja) html += '<p><b>Your reply, corrected:</b></p><div class="ja">' + ja(fb.corrected_ja, fb.kana) + '</div>';
+  if (fb.model && part !== 'shadow') html += '<p><b>Model answer:</b></p><div class="ja">' + ja(fb.model) + '</div>';
   $(part + 'Fb').innerHTML = html + '</div>';
 }
 
@@ -255,15 +263,16 @@ function render() {
   $('who').textContent = state.name + ' | Level ' + state.level + ' | ' + state.date;
   $('week').textContent = state.week.count + ' / ' + state.week.target + ' days';
   $('weak').innerHTML = state.weak.length ? state.weak.map(esc).join('<br>') : '<span class="muted">Not enough data yet</span>';
+  KANA = state.kana || {};
   $('listenQs').innerHTML = state.listen.questions.map((q, i) =>
-    '<p><b>Q' + (i + 1) + '.</b> ' + esc(q.q) + '</p>' +
-    q.choices.map((c, j) => '<label class="choice"><input type="radio" name="lq' + i + '" value="' + j + '"> ' + esc(c) + '</label>').join('')).join('');
-  $('shadowText').textContent = state.shadow.text;
+    '<p><b>Q' + (i + 1) + '.</b> ' + ja(q.q) + '</p>' +
+    q.choices.map((c, j) => '<label class="choice"><input type="radio" name="lq' + i + '" value="' + j + '"> ' + ja(c) + '</label>').join('')).join('');
+  $('shadowText').innerHTML = ja(state.shadow.text);
   $('shadowEn').textContent = state.shadow.en;
   $('respondSituation').textContent = state.respond.situation_en;
-  $('guestLine').textContent = state.respond.guest_line;
+  $('guestLine').innerHTML = ja(state.respond.guest_line);
   $('writeTask').textContent = state.write.task_en;
-  $('incoming').textContent = state.write.incoming;
+  $('incoming').innerHTML = ja(state.write.incoming);
   // 音声が作れなかった日は文字で練習する
   ['listen', 'shadow', 'respond'].forEach(p => {
     if (!state.audio[p]) {
@@ -292,8 +301,8 @@ $('listenCheck').onclick = async () => {
     const res = await call('p_listen', { answers: answers });
     $('listenFb').innerHTML = '<div class="fb"><div class="score">' + res.score + ' / 100</div>' +
       res.results.map((r, i) => '<p>Q' + (i + 1) + ': ' + (r.correct ? '<span class="ok">Correct</span>' :
-        '<span class="ng">Not correct</span> — answer: ' + esc(r.answer)) + '</p>').join('') +
-      '<p><b>Script:</b></p><div class="ja">' + res.lines.map(l => (l.speaker === 'Guest' ? 'お客様' : 'スタッフ') + '：' + esc(l.text)).join('<br>') + '</div></div>';
+        '<span class="ng">Not correct</span> — answer: ' + ja(r.answer)) + '</p>').join('') +
+      '<p><b>Script:</b></p><div class="ja">' + res.lines.map(l => '<div>' + (l.speaker === 'Guest' ? 'お客様' : 'スタッフ') + '：' + ja(l.text) + '</div>').join('') + '</div></div>';
     markDone('listen', res.score);
   } catch (e) {
     $('listenFb').innerHTML = '<p class="error">' + esc(e.message) + '</p>';
