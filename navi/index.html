@@ -385,8 +385,9 @@ function show() {
   $('hira').classList.toggle('hidden', !$('hira').textContent);
   $('roma').textContent = line.roma || '';
   $('roma').classList.toggle('hidden', !line.roma);
-  $('en').textContent = line.en;
-  $('en').classList.toggle('hidden', !en || !line.en);
+  // 言う文の英訳は出さない（英語を読んでしまい、日本語の練習にならないため）。読みだけで理解する
+  $('en').textContent = '';
+  $('en').classList.add('hidden');
   $('result').innerHTML = '';
   $('rec').textContent = L('rec');
   $('prev').disabled = pos === 0;
@@ -579,10 +580,16 @@ function rpStart() {
   rpRender(true);
 }
 
+/** 文の下に出す読み（ひらがな・ローマ字）。漢字が読めない人のため、日本語・英語どちらの表示でも出す */
+function yomiHtml(ja, hira, roma) {
+  return (hira && hira !== ja ? '<span class="yomi" translate="no">' + esc(hira) + '</span>' : '') +
+    (roma ? '<span class="yomi" translate="no">' + esc(roma) + '</span>' : '');
+}
+
 function rpTalkHtml(view) {
   const en = lang === 'en';
   return view.talk.map(t => (t.label ? '<span class="tk">' + esc(en ? t.labelEn : t.label) + '</span>' : '') +
-    '<p>「' + esc(t.ja) + '」' + (en && t.en ? '<span class="en">' + esc(t.en) + '</span>' : '') + '</p>').join('');
+    '<p>「' + esc(t.ja) + '」' + yomiHtml(t.ja, t.hira, t.roma) + '</p>').join('');
 }
 
 function rpRender() {
@@ -606,7 +613,7 @@ function rpRender() {
   }
   $('rpEnd').innerHTML = '';
   $('rpGuestBox').classList.toggle('hidden', !s.guest);
-  $('rpGuest').textContent = s.guest ? '「' + s.guest + '」' : '';
+  $('rpGuest').innerHTML = s.guest ? esc('「' + s.guest + '」') + yomiHtml(s.guest, s.guestHira, s.guestRoma) : '';
   $('rpGuest').classList.add('hidden');
   $('rpShow').textContent = R('rpShow');
   $('rpInfo').innerHTML = s.info ? '<b>' + esc(R('rpInfoLabel')) + '</b>' + esc(s.info) : '';
