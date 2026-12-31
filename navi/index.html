@@ -446,8 +446,8 @@ $('random').onclick = () => { if (list.length > 1) { let p; do { p = Math.floor(
 const RP_TEXT = {
   modeRepeat: ['復唱', 'Repeat'],
   modeRp: ['ロールプレイ', 'Role-play'],
-  rpHow: ['① 画面のトークを声に出して言う → ② 「お客様の返事を聞く」を押す → ③ 返事（と確認の結果）に合う選択肢を選ぶ、の順に進みます。お客様の返事の音声が流れないときは「文字を表示」を押してください。問い合わせは毎週自動で入れ替わります。',
-    '① Say the talk line aloud → ② press "Hear the guest\'s reply" → ③ choose the option that matches the reply (and what you found). If the guest\'s voice does not play, press "Show text". The calls change every week.'],
+  rpHow: ['① 画面のトークを声に出して言う → ② 「お客様の返事を聞く」を押す → ③ 返事に合う選択肢を選ぶ（管理画面などで確認して決まる手順は、確認の結果を表示します）、の順に進みます。お客様の返事の音声が流れないときは「文字を表示」を押してください。問い合わせは毎週自動で入れ替わります。',
+    '① Say the talk line aloud → ② press "Hear the guest\'s reply" → ③ choose the option that matches the reply (for steps decided by checking the admin screen, the result is shown). If the guest\'s voice does not play, press "Show text". The calls change every week.'],
   rpCount: ['今週の問い合わせ：{n}件', 'Calls this week: {n}'],
   rpNone: ['この分類の問い合わせはまだありません。毎時自動で作っています。', 'No calls in this category yet. New calls are made every hour.'],
   rpGo: ['▶ 問い合わせを始める（ランダム）', '▶ Start a call (random)'],
@@ -459,6 +459,8 @@ const RP_TEXT = {
     "The AI voice for this reply is still being prepared, so it is shown as text."],
   rpHide: ['文字を隠す', 'Hide text'],
   rpInfoLabel: ['③ 確認の結果', '③ What you found'],
+  rpGiven: ['この手順は、管理画面などを確認して決まります（採点しません）。確認すると次のとおりでした。下のボタンで進んでください。',
+    'This step is decided by checking the admin screen etc. (not scored). The result is below. Press the button to continue.'],
   rpRight: ['正解です。', 'Correct.'],
   rpWrongIs: ['正しい選択肢：', 'The right choice: '],
   rpRetry: ['選び直す', 'Choose again'],
@@ -566,6 +568,9 @@ function renderRpList() {
   if (rp) rpRender();
 }
 
+/** 採点する手順（お客様の話で決まる手順）の数 */
+const rpScored = sc => sc.steps.filter(s => s.ask !== false).length;
+
 function rpStart() {
   if (!$('name').value) { askName(); return; }
   const pool = rpFiltered();
@@ -616,8 +621,16 @@ function rpRender() {
   $('rpGuest').innerHTML = s.guest ? esc('「' + s.guest + '」') + yomiHtml(s.guest, s.guestHira, s.guestRoma) : '';
   $('rpGuest').classList.add('hidden');
   $('rpShow').textContent = R('rpShow');
-  $('rpInfo').innerHTML = s.info ? '<b>' + esc(R('rpInfoLabel')) + '</b>' + esc(s.info) : '';
-  $('rpInfo').classList.toggle('hidden', !s.info);
+  const given = s.ask === false;
+  $('rpInfo').innerHTML = given ? '<b>' + esc(R('rpInfoLabel')) + '</b>' + esc(R('rpGiven')) : '';
+  $('rpInfo').classList.toggle('hidden', !given);
+  if (given) {
+    // 確認して決まる手順は、ナビの選択肢のうち確認の結果にあたるもの1つだけを出して進める
+    const c = view.choices[s.choice];
+    $('rpChoices').innerHTML = '<div class="chs"><button class="ch" data-rpch="' + s.choice + '"><kbd>✓</kbd><span>' + esc(en ? c.labelEn : c.label) +
+      (c.hint ? '<em>' + esc(en ? c.hintEn : c.hint) + '</em>' : '') + '</span><span class="to">→</span></button></div>';
+    return;
+  }
   let h = '', sec = null;
   view.choices.forEach((c, i) => {
     const s2 = (en ? c.secEn : c.sec) || (en ? "Guest's answer / situation" : 'お客様の回答・状況');
@@ -649,7 +662,7 @@ function rpChoose(i) {
 function rpFinish() {
   rp.done = true;
   rp.seconds = Math.round((Date.now() - rp.started) / 1000);
-  const total = rp.sc.steps.length;
+  const total = rpScored(rp.sc);
   call('rpResult', { name: $('name').value, lineName: rp.sc.lineName, title: rp.sc.title, correct: total - rp.wrong.length, total: total,
     wrong: rp.wrong.join('／'), seconds: rp.seconds }).catch(() => {});
   rpRender(false);
@@ -658,7 +671,7 @@ function rpFinish() {
 function rpRenderEnd() {
   const en = lang === 'en';
   const view = rp.sc.last;
-  const total = rp.sc.steps.length;
+  const total = rpScored(rp.sc);
   $('rpEnd').innerHTML = (view.end ? '<div class="end">' + esc(en ? view.endEn : view.end) + '</div>' : '') +
     '<div class="result"><div class="scores"><div><small>' + esc(R('rpScore')) + '</small><b>' + (total - rp.wrong.length) + ' / ' + total + '</b></div>' +
     '<div><small>' + esc(R('rpTime')) + '</small><b class="sm">' + esc(R('rpSec', { m: Math.floor(rp.seconds / 60), s: rp.seconds % 60 })) + '</b></div></div>' +
@@ -691,6 +704,7 @@ $('rp').onclick = e => {
 };
 document.addEventListener('keydown', e => {
   if (mode !== 'rp' || !rp || rp.done || e.metaKey || e.ctrlKey || e.altKey || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
+  if (rp.sc.steps[rp.step].ask === false) { if (e.key === 'Enter' || e.key === '1') { e.preventDefault(); rpChoose(rp.sc.steps[rp.step].choice); } return; }
   if (/^[1-9]$/.test(e.key) && rp.sc.views[rp.step].choices[Number(e.key) - 1]) { e.preventDefault(); rpChoose(Number(e.key) - 1); }
 });
 
