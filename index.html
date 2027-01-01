@@ -54,7 +54,7 @@
     <span id="micText" class="muted"></span>
     <div id="meter" class="hidden"><div></div></div>
     <p id="startArea" class="hidden"><button id="beginBtn">Start the test</button>
-      <span class="muted">You must start by <span id="deadlineText"></span>.</span></p>
+      <span class="muted">Please finish by <span id="deadlineText"></span>. The test closes at this time.</span></p>
   </section>
 
   <div id="open" class="hidden">
@@ -97,6 +97,7 @@ let state = null;
 let ctx = null;
 let busy = false;
 let speakingNow = false;
+let loadedAt = Date.now(); // state を受け取った時刻（端末の時計のずれの補正に使う）
 
 const $ = id => document.getElementById(id);
 // text/plain で送ると、ブラウザの事前確認（CORS のプリフライト）なしで Apps Script に届く
@@ -148,7 +149,7 @@ function render() {
   show('prep', state.window === 'ready' || state.window === 'open');
   show('startArea', state.window === 'ready');
   show('open', state.window === 'open');
-  if (state.window === 'expired') $('closedText').textContent = 'The deadline to start the test (' + state.deadline + ') has passed. Please contact the Japanese staff.';
+  if (state.window === 'expired') $('closedText').textContent = 'The deadline for the test (' + state.deadline + ') has passed. Please contact the Japanese staff.';
   if (state.window === 'after') $('closedText').textContent = 'Your test time has ended. Thank you.';
   if (state.window !== 'open') return;
   startTimer();
@@ -177,7 +178,12 @@ function startTimer() {
 }
 
 $('beginBtn').onclick = async () => {
-  if (!confirm('Start the test now? You have ' + state.timeLimitMin + ' minutes, and you can take the test only once.')) return;
+  // 期限で閉じるので、期限が近いときは使える時間が短くなることを知らせる
+  const untilDeadline = Math.floor((state.deadlineAt - (Date.now() + state.serverNow - loadedAt)) / 60000);
+  const minutes = Math.min(state.timeLimitMin, untilDeadline);
+  if (!confirm('Start the test now? You have ' + minutes + ' minutes' +
+    (minutes < state.timeLimitMin ? ' because the test closes at the deadline' : '') +
+    ', and you can take the test only once.')) return;
   $('beginBtn').disabled = true;
   try {
     state = await call('start');
@@ -437,6 +443,7 @@ $('startBtn').onclick = async () => {
 (async () => {
   try {
     state = await call('state');
+    loadedAt = Date.now();
     render();
   } catch (e) {
     $('closed').classList.remove('hidden');
