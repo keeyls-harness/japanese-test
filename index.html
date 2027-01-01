@@ -41,16 +41,26 @@
   <div class="muted" id="who"></div>
   <div id="closed" class="hidden"><section><p id="closedText"></p></section></div>
 
+  <section id="prep" class="hidden">
+    <h2>Before you start</h2>
+    <ul>
+      <li>You can take this test <b>only once</b>. After you press "Start the test", you have <b><span class="limit"></span> minutes</b> to finish Part 1 and Part 2.</li>
+      <li>Choose a time when you can work for about 40 minutes without interruption, in a quiet place.</li>
+      <li>Use a computer with Google Chrome and headphones with a microphone. Do not reload or close this page during the test.</li>
+      <li>Take the test by yourself. Translation tools, AI tools, dictionaries and help from other people are not allowed.</li>
+      <li>Do not talk about the test with anyone. Your teammates take it on other days.</li>
+    </ul>
+    <button class="secondary" id="micBtn">Check microphone</button>
+    <span id="micText" class="muted"></span>
+    <div id="meter" class="hidden"><div></div></div>
+    <p id="startArea" class="hidden"><button id="beginBtn">Start the test</button>
+      <span class="muted">You must start by <span id="deadlineText"></span>.</span></p>
+  </section>
+
   <div id="open" class="hidden">
     <section>
-      <h2>Before you start</h2>
-      <ul>
-        <li>Translation tools, AI tools and dictionaries are not allowed. Keep your camera on in Google Meet.</li>
-        <li>Use headphones. Do not reload or close this page during the test.</li>
-      </ul>
-      <button class="secondary" id="micBtn">Check microphone</button>
-      <span id="micText" class="muted"></span>
-      <div id="meter" class="hidden"><div></div></div>
+      <h2>Time left: <span id="timer"></span></h2>
+      <div class="muted">The test closes automatically when the time is over.</div>
     </section>
 
     <section>
@@ -65,7 +75,7 @@
 
     <section>
       <h2>Part 2: Speaking (about 10 minutes)</h2>
-      <p>Start only when the proctor tells you. Mute your microphone in Google Meet first.
+      <p>Put on your headphones and press <b>Start Part 2</b> when you are ready.
         This page plays Japanese prompts (each prompt is played once), shows information and records your answers.
         When you finish an answer, press <b>Next</b>.</p>
       <button id="startBtn">Start Part 2</button>
@@ -86,6 +96,7 @@ const TOKEN = new URLSearchParams(location.search).get('t') || '';
 let state = null;
 let ctx = null;
 let busy = false;
+let speakingNow = false;
 
 const $ = id => document.getElementById(id);
 // text/plain で送ると、ブラウザの事前確認（CORS のプリフライト）なしで Apps Script に届く
@@ -126,16 +137,21 @@ function playBuffer(buffer, extra) {
   });
 }
 
+const show = (id, on) => $(id).classList.toggle('hidden', !on);
+let timer = null;
+
 function render() {
-  $('who').textContent = state.name + ' | Test ID ' + state.testId + ' | ' + state.when;
-  if (state.window !== 'open') {
-    $('closed').classList.remove('hidden');
-    $('closedText').textContent = state.window === 'before'
-      ? 'Your test page opens 15 minutes before the start time. Please reload this page then.'
-      : 'The test time has ended. Thank you.';
-    return;
-  }
-  $('open').classList.remove('hidden');
+  $('who').textContent = state.name + ' | Test ID ' + state.testId;
+  document.querySelectorAll('.limit').forEach(e => e.textContent = state.timeLimitMin);
+  $('deadlineText').textContent = state.deadline;
+  show('closed', state.window === 'expired' || state.window === 'after');
+  show('prep', state.window === 'ready' || state.window === 'open');
+  show('startArea', state.window === 'ready');
+  show('open', state.window === 'open');
+  if (state.window === 'expired') $('closedText').textContent = 'The deadline to start the test (' + state.deadline + ') has passed. Please contact the Japanese staff.';
+  if (state.window === 'after') $('closedText').textContent = 'Your test time has ended. Thank you.';
+  if (state.window !== 'open') return;
+  startTimer();
   document.querySelectorAll('.maxPlays').forEach(e => e.textContent = state.maxPlays);
   renderQuestions();
   if (state.submitted) markSubmitted();
@@ -144,6 +160,33 @@ function render() {
     $('startBtn').textContent = 'Part 2 finished';
   }
 }
+
+/** 残り時間。端末の時計のずれはサーバーの時刻で補正する */
+function startTimer() {
+  const skew = state.serverNow - Date.now();
+  clearInterval(timer);
+  const tick = () => {
+    const left = Math.max(0, Math.floor((state.endsAt - (Date.now() + skew)) / 1000));
+    const h = Math.floor(left / 3600), m = Math.floor(left % 3600 / 60), s = left % 60;
+    $('timer').textContent = h + ':' + String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
+    // 実技の録音中は、保存が終わるまでページを切り替えない（サーバー側で30分の猶予がある）
+    if (left === 0 && !speakingNow) { clearInterval(timer); state.window = 'after'; render(); }
+  };
+  tick();
+  timer = setInterval(tick, 1000);
+}
+
+$('beginBtn').onclick = async () => {
+  if (!confirm('Start the test now? You have ' + state.timeLimitMin + ' minutes, and you can take the test only once.')) return;
+  $('beginBtn').disabled = true;
+  try {
+    state = await call('start');
+    render();
+  } catch (e) {
+    $('beginBtn').disabled = false;
+    alert(e.message);
+  }
+};
 
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
@@ -250,7 +293,7 @@ $('micBtn').onclick = async () => {
     })();
   } catch (e) {
     $('micText').innerHTML = '<span class="error">Microphone is not available: ' + e.message +
-      '. Allow microphone access for this page and tell the proctor.</span>';
+      '. Allow microphone access for this page. If it still does not work, contact the Japanese staff before you start.</span>';
   }
 };
 
@@ -307,7 +350,7 @@ async function save(task, blob, mime) {
   }
   // 3回失敗したら受験者のボタンで保存し直す
   $('status').innerHTML = '<span class="error">Could not save your answer for task ' + task +
-    '. Tell the proctor, then press "Try saving again".</span>';
+    '. Check your internet connection, then press "Try saving again". If it keeps failing, contact the Japanese staff.</span>';
   await new Promise(resolve => {
     $('retryBtn').classList.remove('hidden');
     $('retryBtn').onclick = async () => {
@@ -331,10 +374,11 @@ $('startBtn').onclick = async () => {
   try {
     mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
   } catch (e) {
-    alert('Microphone is not available. Allow microphone access and tell the proctor.');
+    alert('Microphone is not available. Allow microphone access for this page. If it still does not work, contact the Japanese staff.');
     return;
   }
   $('startBtn').disabled = true;
+  speakingNow = true;
   $('speaking').classList.remove('hidden');
   const micSource = c.createMediaStreamSource(mic);
   const mime = pickMime();
@@ -375,6 +419,7 @@ $('startBtn').onclick = async () => {
   }
   if (recorder) await stopAndSave(currentTask);
   mic.getTracks().forEach(t => t.stop());
+  speakingNow = false;
   $('status').textContent = 'Part 2 is finished. Thank you!';
   $('startBtn').textContent = 'Part 2 finished';
 

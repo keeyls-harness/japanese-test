@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Weekly Japanese Test</title>
+<style>
+  body { font: 16px/1.6 system-ui, sans-serif; margin: 0; background: #f6f7f9; color: #222; }
+  main { max-width: 760px; margin: 0 auto; padding: 16px; }
+  section { background: #fff; border-radius: 10px; padding: 16px 20px; margin-bottom: 16px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+  h1 { font-size: 22px; margin: 8px 0 4px; }
+  h2 { font-size: 18px; margin: 0 0 8px; }
+  h3 { font-size: 16px; color: #356854; margin: 16px 0 4px; }
+  .muted { color: #666; font-size: 14px; }
+  button { font: inherit; padding: 8px 16px; border-radius: 6px; border: 1px solid #1a73e8; background: #1a73e8; color: #fff; cursor: pointer; min-width: 150px; margin: 4px 4px 4px 0; }
+  button:disabled { background: #ccc; border-color: #ccc; cursor: default; }
+  button.rec { background: #c5221f; border-color: #c5221f; }
+  .kana { display: block; font-size: 14px; line-height: 1.5; color: #5f6368; }
+  .choice .kana { margin-left: 24px; }
+  .ja { font-size: 20px; line-height: 1.8; background: #f1f3f4; border-radius: 6px; padding: 10px 14px; margin: 8px 0; }
+  .choice { display: block; padding: 4px 0; cursor: pointer; }
+  .fb { border-left: 4px solid #356854; background: #f3f8f5; padding: 10px 14px; margin-top: 10px; border-radius: 0 6px 6px 0; }
+  .score { font-size: 22px; font-weight: bold; color: #356854; }
+  .ok { color: #188038; font-weight: bold; }
+  .ng { color: #c5221f; font-weight: bold; }
+  .error { color: #c5221f; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Weekly Japanese Test</h1>
+  <div class="muted" id="who">Loading...</div>
+  <div id="error" class="hidden"><section><p class="error" id="errorText"></p></section></div>
+
+  <div id="app" class="hidden">
+    <section>
+      <p>This test reviews <b>last week's practice</b> (about 10 minutes). Take it by yourself, without translation tools or AI.
+        Use headphones with a microphone.</p>
+      <div id="totalBox"></div>
+    </section>
+
+    <section>
+      <h2>Part 1: Listening (4 questions)</h2>
+      <p class="muted">Listen to each phone call and answer the questions. <b>Each audio can be played <span class="maxPlays"></span> times only.</b>
+        You can submit only once.</p>
+      <div id="listenItems"></div>
+      <button id="listenSend">Submit Part 1</button>
+      <div id="listenFb"></div>
+    </section>
+
+    <section>
+      <h2>Part 2: Conversation (2 guests)</h2>
+      <p class="muted">Listen to the guest, then record your answer in Japanese (up to 60 seconds).
+        <b>Each audio can be played <span class="maxPlays"></span> times, and you can record each answer only once.</b></p>
+      <div id="respondItems"></div>
+    </section>
+  </div>
+</main>
+
+<script>
+// 毎週の小テストのページ。出題・採点・記録は Apps Script 側（Quiz.gs）にある。
+// 録音にマイクを使うため、Apps Script の外（GitHub Pages）に置いている。合言葉は練習ページと同じ。
+const API = 'https://script.google.com/macros/s/AKfycbwWje2m5_gYmZrpY_-YNoFblZrLdbxxA1D2OkuJ1JIU9bvfBeOGzR-hcMP3pDZjv1gLgw/exec';
+const TOKEN = new URLSearchParams(location.search).get('p') || '';
+let state = null;
+let ctx = null;
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+// 漢字を含む文には、ひらがなの読みを下に添える
+let KANA = {};
+const ja = (s, more) => {
+  const k = (more && more[s]) || KANA[s];
+  return esc(s) + (k && k !== s ? '<span class="kana">' + esc(k) + '</span>' : '');
+};
+
+async function call(action, params) {
+  const res = await fetch(API, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify(Object.assign({ action: action, token: TOKEN }, params || {})),
+  });
+  const json = await res.json();
+  if (!json.ok) throw new Error(json.error);
+  return json.data;
+}
+
+function audioCtx() {
+  if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
+  if (ctx.state === 'suspended') ctx.resume();
+  return ctx;
+}
+
+/** 音声を1回分もらって再生する。回数はサーバー側で数える */
+async function play(kind, index, button) {
+  audioCtx();
+  button.disabled = true;
+  button.textContent = 'Loading...';
+  const item = state[kind][index];
+  try {
+    const res = await call('q_audio', { kind: kind, index: index });
+    item.used = state.maxPlays - res.remaining;
+    const bin = atob(res.audio.split(',')[1]);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const buffer = await audioCtx().decodeAudioData(bytes.buffer);
+    button.textContent = 'Playing...';
+    await new Promise(resolve => {
+      const src = audioCtx().createBufferSource();
+      src.buffer = buffer;
+      src.connect(audioCtx().destination);
+      src.onended = resolve;
+      src.start();
+    });
+  } catch (e) {
+    alert(e.message);
+  }
+  updatePlayButton(kind, index, button);
+}
+
+function updatePlayButton(kind, index, button) {
+  const left = state.maxPlays - state[kind][index].used;
+  button.textContent = left > 0 ? 'Play (' + left + ' left)' : 'No plays left';
+  button.disabled = left <= 0 || !state.open || (kind === 'respond' && !!state.respond[index].result);
+}
+
+// ───────── 録音（AI が聞けるよう 16kHz の WAV にする。練習ページと同じ） ─────────
+
+let recording = null;
+
+async function startRecording(maxSec) {
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+  const c = audioCtx();
+  const source = c.createMediaStreamSource(stream);
+  const node = c.createScriptProcessor(4096, 1, 1);
+  const chunks = [];
+  node.onaudioprocess = e => chunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+  source.connect(node);
+  node.connect(c.destination);
+  recording = { stream, source, node, chunks, rate: c.sampleRate };
+  recording.timer = setTimeout(() => recording && recording.onTimeout && recording.onTimeout(), maxSec * 1000);
+}
+
+function stopRecording() {
+  const r = recording;
+  recording = null;
+  clearTimeout(r.timer);
+  r.source.disconnect();
+  r.node.disconnect();
+  r.stream.getTracks().forEach(t => t.stop());
+  return encodeWav(r.chunks, r.rate, 16000);
+}
+
+function encodeWav(chunks, inRate, outRate) {
+  const len = chunks.reduce((n, c) => n + c.length, 0);
+  const input = new Float32Array(len);
+  let off = 0;
+  chunks.forEach(c => { input.set(c, off); off += c.length; });
+  const ratio = inRate / outRate;
+  const outLen = Math.floor(len / ratio);
+  const buf = new ArrayBuffer(44 + outLen * 2);
+  const view = new DataView(buf);
+  const str = (o, s) => { for (let i = 0; i < s.length; i++) view.setUint8(o + i, s.charCodeAt(i)); };
+  str(0, 'RIFF'); view.setUint32(4, 36 + outLen * 2, true); str(8, 'WAVE'); str(12, 'fmt ');
+  view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+  view.setUint32(24, outRate, true); view.setUint32(28, outRate * 2, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+  str(36, 'data'); view.setUint32(40, outLen * 2, true);
+  for (let i = 0; i < outLen; i++) {
+    const s = Math.max(-1, Math.min(1, input[Math.floor(i * ratio)]));
+    view.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
+  }
+  let binary = '';
+  const bytes = new Uint8Array(buf);
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(binary);
+}
+
+async function toggleRecord(index, button) {
+  if (!recording) {
+    if (!confirm('You can record this answer only once. Start recording now?')) return;
+    try {
+      await startRecording(60);
+    } catch (e) {
+      alert('Microphone is not available. Please allow microphone access.');
+      return;
+    }
+    button.textContent = 'Stop';
+    recording.onTimeout = () => toggleRecord(index, button);
+    return;
+  }
+  const wav = stopRecording();
+  button.textContent = 'Checking...';
+  button.disabled = true;
+  $('rfb' + index).innerHTML = '<p class="muted">The AI is listening to your answer...</p>';
+  for (let i = 0; i < 3; i++) {
+    try {
+      const fb = await call('q_respond', { index: index, payload: wav });
+      state.respond[index].result = fb;
+      if (fb.total !== undefined) state.total = fb.total;
+      renderRespond();
+      renderTotal();
+      return;
+    } catch (e) {
+      // 通信が切れても採点が保存されていることがあるので、そのときは保存された結果を表示する
+      if (/already answered/.test(e.message)) {
+        state = await call('q_state');
+        renderRespond();
+        renderTotal();
+        return;
+      }
+      if (/deadline/.test(e.message) || i === 2) {
+        $('rfb' + index).innerHTML = '<p class="error">' + esc(e.message) + '</p>';
+        button.textContent = 'Send again';
+        button.disabled = false;
+        button.onclick = () => retrySend(index, wav, button);
+        return;
+      }
+    }
+  }
+}
+
+async function retrySend(index, wav, button) {
+  button.disabled = true;
+  try {
+    const fb = await call('q_respond', { index: index, payload: wav });
+    state.respond[index].result = fb;
+    if (fb.total !== undefined) state.total = fb.total;
+    renderRespond();
+    renderTotal();
+  } catch (e) {
+    $('rfb' + index).innerHTML = '<p class="error">' + esc(e.message) + '</p>';
+    button.disabled = false;
+  }
+}
+
+// ───────── 表示 ─────────
+
+function renderTotal() {
+  $('totalBox').innerHTML = state.total !== '' && state.total !== undefined && state.total !== null
+    ? '<div class="fb"><div class="score">Total: ' + state.total + ' / 100</div><div class="muted">Well done! The Japanese team will see your result.</div></div>'
+    : '<div class="muted">Deadline: ' + esc(state.deadline) + '</div>';
+}
+
+function renderListen() {
+  let n = 0;
+  $('listenItems').innerHTML = state.listen.map((x, i) =>
+    '<h3>Call ' + (i + 1) + '</h3><button data-play="listen" data-index="' + i + '"></button>' +
+    x.questions.map(q => {
+      const k = n++;
+      return '<p><b>Q' + (k + 1) + '.</b> ' + ja(q.q) + '</p>' +
+        q.choices.map((c, j) => '<label class="choice"><input type="radio" name="q' + k + '" value="' + j + '"> ' + ja(c) + '</label>').join('');
+    }).join('')).join('');
+  document.querySelectorAll('[data-play="listen"]').forEach(b => {
+    b.onclick = () => play('listen', Number(b.dataset.index), b);
+    updatePlayButton('listen', Number(b.dataset.index), b);
+  });
+  if (state.listenResult) showListenResult(state.listenResult);
+  $('listenSend').disabled = !!state.listenResult || !state.open;
+}
+
+function showListenResult(res) {
+  document.querySelectorAll('#listenItems input').forEach(i => i.disabled = true);
+  $('listenSend').disabled = true;
+  $('listenSend').textContent = 'Submitted';
+  $('listenFb').innerHTML = '<div class="fb"><div class="score">' + res.score + ' / 100</div>' +
+    res.results.map((r, i) => '<p>Q' + (i + 1) + ': ' + (r.correct ? '<span class="ok">Correct</span>' :
+      '<span class="ng">Not correct</span> — answer: ' + ja(r.answer)) + '</p>').join('') +
+    res.scripts.map((lines, i) => '<p><b>Script of call ' + (i + 1) + ':</b></p><div class="ja">' +
+      lines.map(l => '<div>' + (l.speaker === 'Guest' ? 'お客様' : 'スタッフ') + '：' + ja(l.text) + '</div>').join('') + '</div>').join('') +
+    '</div>';
+}
+
+function renderRespond() {
+  $('respondItems').innerHTML = state.respond.map((x, i) =>
+    '<h3>Guest ' + (i + 1) + '</h3><p>' + esc(x.situation_en) + '</p>' +
+    '<button data-play="respond" data-index="' + i + '"></button>' +
+    '<button class="rec" data-rec="' + i + '">' + (x.result ? 'Answered' : 'Record') + '</button>' +
+    '<div id="rfb' + i + '">' + (x.result ? feedback(x.result) : '') + '</div>').join('');
+  document.querySelectorAll('[data-play="respond"]').forEach(b => {
+    b.onclick = () => play('respond', Number(b.dataset.index), b);
+    updatePlayButton('respond', Number(b.dataset.index), b);
+  });
+  document.querySelectorAll('[data-rec]').forEach(b => {
+    const i = Number(b.dataset.rec);
+    b.disabled = !!state.respond[i].result || !state.open;
+    b.onclick = () => toggleRecord(i, b);
+  });
+}
+
+function feedback(fb) {
+  let html = '<div class="fb"><div class="score">' + fb.score + ' / 100</div>';
+  if (fb.guest_line) html += '<p><b>The guest said:</b></p><div class="ja">' + ja(fb.guest_line) + '</div>';
+  if (fb.transcript !== undefined) html += '<p><b>What the AI heard:</b> ' + ja(fb.transcript, fb.kana) + '</p>';
+  if (fb.good_en) html += '<p><b>Good:</b> ' + esc(fb.good_en) + '</p>';
+  if (fb.improve_en) html += '<p><b>Improve:</b> ' + esc(fb.improve_en) + '</p>';
+  if (fb.better_ja) html += '<p><b>Your answer, improved:</b></p><div class="ja">' + ja(fb.better_ja, fb.kana) + '</div>';
+  if (fb.model) html += '<p><b>Model answer:</b></p><div class="ja">' + ja(fb.model) + '</div>';
+  return html + '</div>';
+}
+
+$('listenSend').onclick = async () => {
+  const count = state.listen.reduce((n, x) => n + x.questions.length, 0);
+  const answers = [];
+  for (let k = 0; k < count; k++) {
+    const c = document.querySelector('input[name="q' + k + '"]:checked');
+    answers.push(c ? Number(c.value) : -1);
+  }
+  const empty = answers.filter(a => a === -1).length;
+  if (!confirm((empty ? empty + ' question(s) are not answered. ' : '') + 'Submit Part 1 now? You cannot change your answers after this.')) return;
+  $('listenSend').disabled = true;
+  try {
+    const res = await call('q_listen', { answers: answers });
+    state.listenResult = res;
+    if (res.total !== undefined) state.total = res.total;
+    showListenResult(res);
+    renderTotal();
+  } catch (e) {
+    $('listenSend').disabled = false;
+    $('listenFb').innerHTML = '<p class="error">' + esc(e.message) + ' Please try again.</p>';
+  }
+};
+
+(async () => {
+  try {
+    state = await call('q_state');
+    KANA = state.kana || {};
+    $('who').textContent = state.name + ' | Deadline: ' + state.deadline;
+    document.querySelectorAll('.maxPlays').forEach(e => e.textContent = state.maxPlays);
+    renderTotal();
+    renderListen();
+    renderRespond();
+    if (!state.open) {
+      $('error').classList.remove('hidden');
+      $('errorText').textContent = 'The deadline for this week\'s test has passed.';
+    }
+    $('app').classList.remove('hidden');
+  } catch (e) {
+    $('who').textContent = '';
+    $('error').classList.remove('hidden');
+    $('errorText').textContent = e.message;
+  }
+})();
+</script>
+</body>
+</html>
