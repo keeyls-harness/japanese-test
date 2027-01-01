@@ -34,16 +34,22 @@
   <div class="muted" id="who">Loading...</div>
   <div id="error" class="hidden"><section><p class="error" id="errorText"></p></section></div>
 
+  <section id="startBox" class="hidden">
+    <p>This test reviews <b>last week's practice</b>. Take it by yourself, without translation tools or AI. Use headphones with a microphone.</p>
+    <p>After you press <b>Start</b>, you have <b><span class="limit"></span> minutes</b>. The test closes automatically when the time is over.
+      You can take it only once.</p>
+    <button id="startBtn">Start</button> <span class="muted">Please finish by <span id="deadlineText"></span>.</span>
+  </section>
+
   <div id="app" class="hidden">
     <section>
-      <p>This test reviews <b>last week's practice</b> (about 10 minutes). Take it by yourself, without translation tools or AI.
-        Use headphones with a microphone.</p>
+      <h2 id="timerLine">Time left: <span id="timer"></span></h2>
       <div id="totalBox"></div>
     </section>
 
     <section>
       <h2>Part 1: Listening (4 questions)</h2>
-      <p class="muted">Listen to each phone call and answer the questions. <b>Each audio can be played <span class="maxPlays"></span> times only.</b>
+      <p class="muted">Listen to the phone call and answer the questions. <b>Each audio can be played <span class="maxPlays"></span> times only.</b>
         You can submit only once.</p>
       <div id="listenItems"></div>
       <button id="listenSend">Submit Part 1</button>
@@ -322,20 +328,74 @@ $('listenSend').onclick = async () => {
   }
 };
 
+let timer = null;
+
+/** 残り時間。0になったら録音を止めて閉じる（時間内に送った録音の採点は受け付けられる） */
+function startTimer() {
+  const skew = state.serverNow - Date.now();
+  clearInterval(timer);
+  const tick = () => {
+    const left = Math.max(0, Math.floor((state.endsAt - (Date.now() + skew)) / 1000));
+    $('timer').textContent = Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0');
+    if (left === 0) {
+      clearInterval(timer);
+      if (recording && recording.onTimeout) recording.onTimeout(); // 録音中の答えは止めてそのまま送る
+      state.open = false;
+      closeTest('Your test time is over. Thank you!');
+    }
+  };
+  tick();
+  timer = setInterval(tick, 1000);
+}
+
+/** 時間切れ・期限切れのとき：回答できないようにして、結果だけ見せる */
+function closeTest(message) {
+  $('timerLine').textContent = message;
+  document.querySelectorAll('#app button, #app input').forEach(e => e.disabled = true);
+}
+
+function show() {
+  KANA = state.kana || {};
+  $('who').textContent = state.name + ' | Deadline: ' + state.deadline;
+  document.querySelectorAll('.maxPlays').forEach(e => e.textContent = state.maxPlays);
+  document.querySelectorAll('.limit').forEach(e => e.textContent = state.limitMin);
+  $('deadlineText').textContent = state.deadline;
+  $('startBox').classList.toggle('hidden', state.phase !== 'ready');
+  if (state.phase === 'ready') return;
+  if (!state.listen) {
+    $('error').classList.remove('hidden');
+    $('errorText').textContent = 'The deadline for this week\'s test has passed.';
+    return;
+  }
+  renderTotal();
+  renderListen();
+  renderRespond();
+  $('app').classList.remove('hidden');
+  if (state.phase === 'open') startTimer();
+  else closeTest('This test is closed.');
+}
+
+$('startBtn').onclick = async () => {
+  const untilDeadline = Math.floor((state.deadlineAt - Date.now() - (state.serverNow - loadedAt)) / 60000);
+  const minutes = Math.min(state.limitMin, untilDeadline);
+  if (!confirm('Start the test now? You have ' + minutes + ' minutes, and you can take it only once.')) return;
+  $('startBtn').disabled = true;
+  try {
+    state = await call('q_start');
+    loadedAt = Date.now();
+    show();
+  } catch (e) {
+    $('startBtn').disabled = false;
+    alert(e.message);
+  }
+};
+
+let loadedAt = Date.now();
 (async () => {
   try {
     state = await call('q_state');
-    KANA = state.kana || {};
-    $('who').textContent = state.name + ' | Deadline: ' + state.deadline;
-    document.querySelectorAll('.maxPlays').forEach(e => e.textContent = state.maxPlays);
-    renderTotal();
-    renderListen();
-    renderRespond();
-    if (!state.open) {
-      $('error').classList.remove('hidden');
-      $('errorText').textContent = 'The deadline for this week\'s test has passed.';
-    }
-    $('app').classList.remove('hidden');
+    loadedAt = Date.now();
+    show();
   } catch (e) {
     $('who').textContent = '';
     $('error').classList.remove('hidden');

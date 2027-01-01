@@ -37,18 +37,35 @@
   <div class="muted" id="who">Loading today's practice... (the first time each day can take about a minute)</div>
   <div id="error" class="hidden"><section><p class="error" id="errorText"></p></section></div>
 
+  <section id="summaryBox" class="hidden">
+    <div class="summary">
+      <div><div class="muted">Today</div><div id="progress" class="score"></div></div>
+      <div><div class="muted">This week (Mon–Sun)</div><div id="week" class="score"></div></div>
+      <div><div class="muted">Focus areas</div><div id="weak"></div></div>
+    </div>
+  </section>
+
+  <section id="startBox" class="hidden">
+    <p>Today's practice takes <b><span class="limit"></span> minutes</b>. The time starts when you press the button,
+      and the practice closes automatically when the time is over. You can start only once a day.</p>
+    <button id="startBtn">Start today's practice</button>
+  </section>
+
+  <section id="endBox" class="hidden">
+    <p class="score">Today's practice time is over.</p>
+    <p>Good work! A new practice set will be ready tomorrow.</p>
+  </section>
+
   <div id="app" class="hidden">
     <section>
-      <div class="summary">
-        <div><div class="muted">Today</div><div id="progress" class="score"></div></div>
-        <div><div class="muted">This week (Mon–Sun)</div><div id="week" class="score"></div></div>
-        <div><div class="muted">Focus areas</div><div id="weak"></div></div>
-      </div>
+      <h2>Time left: <span id="timer"></span></h2>
+      <div class="muted">The practice closes automatically when the time is over.</div>
     </section>
 
     <section id="s-listen">
       <h2>1. Listen（聞く） <span class="badge hidden" data-done="listen"></span></h2>
-      <p class="muted">Listen to the phone call and answer the questions. You can play it as many times as you like.</p>
+      <p class="muted">Listen to the phone call and answer the questions. You can play it as many times as you like.
+        <b>Only your first answer counts for your score.</b></p>
       <button data-play="listen">Play</button>
       <div id="listenQs"></div>
       <button id="listenCheck">Check answers</button>
@@ -124,8 +141,12 @@ function audioCtx() {
   return ctx;
 }
 
+let playing = false;
+
 async function play(part, button) {
+  if (recording) return; // 録音中は流さない
   audioCtx();
+  playing = true;
   button.disabled = true;
   const label = button.textContent;
   button.textContent = 'Loading...';
@@ -148,6 +169,7 @@ async function play(part, button) {
   } catch (e) {
     alert(e.message);
   }
+  playing = false;
   button.textContent = label;
   button.disabled = false;
 }
@@ -203,19 +225,30 @@ function encodeWav(chunks, inRate, outRate) {
   return btoa(binary);
 }
 
+// 録音中はお手本・お客様の音声を流せないようにする（スピーカーの音がマイクに入って点数になるのを防ぐ）
+function lockPlayButtons(locked) {
+  document.querySelectorAll('[data-play]').forEach(b => {
+    if (locked) { b.dataset.was = b.disabled ? '1' : ''; b.disabled = true; }
+    else b.disabled = b.dataset.was === '1';
+  });
+}
+
 async function toggleRecord(part, button) {
   if (!recording) {
+    if (playing) { alert('Please wait until the audio finishes.'); return; }
     try {
-      await startRecording(part === 'shadow' ? 20 : 60);
+      await startRecording(part === 'shadow' ? 30 : 60);
     } catch (e) {
       alert('Microphone is not available. Please allow microphone access.');
       return;
     }
+    lockPlayButtons(true);
     button.textContent = 'Stop';
     recording.onTimeout = () => toggleRecord(part, button);
     return;
   }
   const wav = stopRecording();
+  lockPlayButtons(false);
   button.textContent = 'Checking...';
   button.disabled = true;
   $(part + 'Fb').innerHTML = '<p class="muted">The AI is listening to your answer...</p>';
@@ -259,10 +292,42 @@ function renderProgress() {
   });
 }
 
+let timer = null;
+
+/** 残り時間。端末の時計のずれはサーバーの時刻で補正し、0になったら練習を閉じる */
+function startTimer() {
+  const skew = state.serverNow - Date.now();
+  clearInterval(timer);
+  const tick = () => {
+    const left = Math.max(0, Math.floor((state.endsAt - (Date.now() + skew)) / 1000));
+    $('timer').textContent = Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0');
+    if (left === 0) {
+      clearInterval(timer);
+      if (recording) { stopRecording(); lockPlayButtons(false); }
+      state.phase = 'ended';
+      showPhase();
+    }
+  };
+  tick();
+  timer = setInterval(tick, 1000);
+}
+
+function showPhase() {
+  $('summaryBox').classList.remove('hidden');
+  $('startBox').classList.toggle('hidden', state.phase !== 'ready');
+  $('endBox').classList.toggle('hidden', state.phase !== 'ended');
+  $('app').classList.toggle('hidden', state.phase !== 'open');
+}
+
 function render() {
   $('who').textContent = state.name + ' | Level ' + state.level + ' | ' + state.date;
   $('week').textContent = state.week.count + ' / ' + state.week.target + ' days';
   $('weak').innerHTML = state.weak.length ? state.weak.map(esc).join('<br>') : '<span class="muted">Not enough data yet</span>';
+  document.querySelectorAll('.limit').forEach(e => e.textContent = state.limitMin);
+  renderProgress();
+  showPhase();
+  if (state.phase !== 'open') return;
+  startTimer();
   KANA = state.kana || {};
   $('listenQs').innerHTML = state.listen.questions.map((q, i) =>
     '<p><b>Q' + (i + 1) + '.</b> ' + ja(q.q) + '</p>' +
@@ -282,9 +347,24 @@ function render() {
       if (p === 'respond') $('guestLine').classList.remove('hidden');
     }
   });
-  renderProgress();
-  $('app').classList.remove('hidden');
+  if (state.listenDone) $('listenFb').innerHTML = '<p class="muted">You already answered today. You can answer again to check, but only your first answer counts.</p>';
 }
+
+$('startBtn').onclick = async () => {
+  if (!confirm('Start today\'s practice now? You have ' + state.limitMin + ' minutes.')) return;
+  $('startBtn').disabled = true;
+  try {
+    state = await call('p_start');
+    render();
+  } catch (e) {
+    $('startBtn').disabled = false;
+    alert(e.message);
+  }
+};
+
+// 書く：貼り付けで入力したかを記録する（日本側の確認用）
+let writePasted = false;
+$('writeText').addEventListener('paste', () => { writePasted = true; });
 
 document.querySelectorAll('[data-play]').forEach(b => b.onclick = () => play(b.dataset.play, b));
 document.querySelectorAll('[data-rec]').forEach(b => b.onclick = () => toggleRecord(b.dataset.rec, b));
@@ -300,10 +380,11 @@ $('listenCheck').onclick = async () => {
   try {
     const res = await call('p_listen', { answers: answers });
     $('listenFb').innerHTML = '<div class="fb"><div class="score">' + res.score + ' / 100</div>' +
+      (res.counted ? '' : '<p class="muted">This is a check only. Your first answer today is your score.</p>') +
       res.results.map((r, i) => '<p>Q' + (i + 1) + ': ' + (r.correct ? '<span class="ok">Correct</span>' :
         '<span class="ng">Not correct</span> — answer: ' + ja(r.answer)) + '</p>').join('') +
       '<p><b>Script:</b></p><div class="ja">' + res.lines.map(l => '<div>' + (l.speaker === 'Guest' ? 'お客様' : 'スタッフ') + '：' + ja(l.text) + '</div>').join('') + '</div></div>';
-    markDone('listen', res.score);
+    if (res.counted) markDone('listen', res.score);
   } catch (e) {
     $('listenFb').innerHTML = '<p class="error">' + esc(e.message) + '</p>';
   }
@@ -316,7 +397,7 @@ $('writeSend').onclick = async () => {
   $('writeSend').disabled = true;
   $('writeFb').innerHTML = '<p class="muted">The AI is reading your reply...</p>';
   try {
-    const fb = await call('p_eval', { part: 'write', payload: text });
+    const fb = await call('p_eval', { part: 'write', payload: text, meta: { pasted: writePasted } });
     showFeedback('write', fb);
     markDone('write', fb.score);
   } catch (e) {

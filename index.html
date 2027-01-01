@@ -97,6 +97,7 @@ let state = null;
 let ctx = null;
 let busy = false;
 let speakingNow = false;
+const pastedIds = new Set();
 let loadedAt = Date.now(); // state を受け取った時刻（端末の時計のずれの補正に使う）
 
 const $ = id => document.getElementById(id);
@@ -213,6 +214,8 @@ function renderQuestions() {
     return html + '</div>';
   }).join('');
   document.querySelectorAll('[data-play]').forEach(b => b.onclick = () => playListening(b.dataset.play));
+  // 短文を貼り付けで入力したかを記録する（日本側の確認用）
+  document.querySelectorAll('input.answer').forEach(i => i.addEventListener('paste', () => pastedIds.add(i.name)));
   updatePlayButtons();
 }
 
@@ -271,7 +274,7 @@ $('submitBtn').onclick = async () => {
   $('submitBtn').disabled = true;
   $('submitText').textContent = 'Submitting...';
   try {
-    await call('submit', { answers: answers });
+    await call('submit', { answers: answers, meta: { pasted: Array.from(pastedIds) } });
     markSubmitted();
   } catch (e) {
     $('submitBtn').disabled = false;
